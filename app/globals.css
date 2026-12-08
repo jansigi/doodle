@@ -247,6 +247,13 @@
     @apply rounded-lg border border-slate-200 bg-surface shadow-card;
   }
 
+  /* Horizontal scroll area. Being positioned makes it the containing block of
+     absolutely positioned children such as sr-only labels. Without it they are
+     laid out against the page, stick out past this area and widen the page. */
+  .scroll-x {
+    @apply relative overflow-x-auto;
+  }
+
   .badge {
     @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset;
   }

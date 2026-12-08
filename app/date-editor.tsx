@@ -81,7 +81,7 @@ export function DateAdder({ onAdd }: { onAdd: (dates: string[]) => void }) {
           <input
             type="date"
             aria-label="Datum"
-            className="input flex-1 sm:w-48 sm:flex-none"
+            className="input min-w-0 flex-1 sm:w-48 sm:flex-none"
             value={dateInput}
             onChange={(event) => setDateInput(event.target.value)}
           />

@@ -1120,7 +1120,7 @@ function PlanEditor({
       {/* Full-bleed: the plan table uses the entire viewport width so all
           role columns stay visible. */}
       <div className="relative left-1/2 w-screen -translate-x-1/2 px-4 sm:px-6">
-        <div className="card overflow-x-auto">
+        <div className="card scroll-x">
           <table
             className="w-full border-separate border-spacing-0 text-sm"
             // Enough room per column for a name with its status dot.
@@ -1453,7 +1453,7 @@ function PlanStatistics({
         </span>{" "}
         pro Person
       </p>
-      <div className="card overflow-x-auto">
+      <div className="card scroll-x">
         <table className="w-full border-separate border-spacing-0 text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500">
@@ -1869,7 +1869,7 @@ function AvailabilityMatrix({
         </p>
         <DownloadMenu busy={exporting} onSelect={handleDownload} />
       </div>
-      <div className="card overflow-x-auto">
+      <div className="card scroll-x">
         <table className="w-full border-separate border-spacing-0 text-sm">
           <thead>
             <tr className="text-left text-xs font-medium text-slate-500">

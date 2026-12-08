@@ -337,7 +337,7 @@ export function TabBar<T extends string>({
         role="tablist"
         aria-label={label}
         onKeyDown={handleKeyDown}
-        className="-mb-px flex gap-6 overflow-x-auto"
+        className="scroll-x -mb-px flex gap-6"
       >
         {tabs.map((tab) => {
           const selected = tab.id === active;
