@@ -749,7 +749,7 @@ function RoleGroupEditor({
     <section className="space-y-2">
       <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
       {roles.length > 0 && (
-        <div className="-mx-1 overflow-x-auto px-1">
+        <div className="scroll-x -mx-1 px-1">
           {/* Fixed columns so both groups line up under each other. */}
           <table className="w-full min-w-[34rem] table-fixed text-sm">
             <colgroup>

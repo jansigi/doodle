@@ -40,6 +40,11 @@ manuell angepasst und als PDF exportiert werden kann.
   dort landen, wo sonst keiner wäre
 - **Warnungen,** wo die Ziel-Besetzung nicht erreicht werden kann
 - **Plan-Editor** für manuelle Anpassungen, Wieder-Öffnen und Neu-Generieren
+- **Admin auf dem Handy:** Statt der breiten Tabellen eine Datumsleiste und
+  ein Termin nach dem anderen. Im Plan mit den Hinweisen des Termins, bei
+  den Verfügbarkeiten wer kann (die Eingeteilten zuerst) oder pro Person
+  alle Antworten Monat für Monat. Ungespeicherte Änderungen zeigt eine
+  Leiste am unteren Rand
 - **Titel, Termine und Besetzung nachträglich ändern** im Admin-Bereich:
   Entfernte Termine fallen samt Einteilung aus dem Plan, neue Termine
   starten im Plan leer. Bei einer entfernten Rolle fällt ihre Spalte aus dem

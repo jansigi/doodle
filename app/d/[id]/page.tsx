@@ -447,9 +447,10 @@ export default function ParticipantPage() {
             <span>
               {entryLoaded ? "Eintrag von" : "Neuer Eintrag für"}{" "}
               <span className="font-medium text-slate-900">{name}</span>
-            </span>
-            <span className="text-slate-400" aria-hidden>
-              ·
+              {/* Inside the name span so it never wraps alone to the next line. */}
+              <span className="ml-2 text-slate-400" aria-hidden>
+                ·
+              </span>
             </span>
             <button type="button" onClick={startRename} className="link">
               Name ändern

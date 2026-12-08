@@ -48,9 +48,14 @@ export default function RootLayout({
             </div>
           </div>
         </header>
-        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
-          {children}
-        </main>
+        {/* Full-bleed sections use 100vw, which counts a visible scrollbar
+            and so would stick out by half its width. Clip that strip here
+            (clip, not hidden, so sticky elements keep working). */}
+        <div className="overflow-x-clip">
+          <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
+            {children}
+          </main>
+        </div>
       </body>
     </html>
   );

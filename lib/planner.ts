@@ -293,7 +293,9 @@ function fillGroup(role: RoleConfig): number {
 // «vielleicht» is a normal case rather than a problem.
 export function collectPlanWarnings(
   dates: string[],
-  participants: Participant[],
+  // Only what the checks read, so the admin page can derive live hints for
+  // an edited plan from the participants it has.
+  participants: Array<Pick<Participant, "name" | "max_per_month">>,
   plan: Plan,
   config: LineupConfig
 ): string[] {
