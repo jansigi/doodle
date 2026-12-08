@@ -28,6 +28,19 @@ function monthlyCount(
   return state.monthlyAssignmentCounts.get(name)?.get(monthOf(date)) ?? 0;
 }
 
+// Whether one more assignment in the month of `date` still fits the
+// person's wish of at most so many assignments per month.
+function hasRoomInWish(
+  participant: Participant,
+  date: string,
+  state: PlannerState
+): boolean {
+  return (
+    participant.max_per_month == null ||
+    monthlyCount(state, participant.name, date) < participant.max_per_month
+  );
+}
+
 interface PlannerResult {
   plan: Plan;
   warnings: string[];
@@ -98,13 +111,18 @@ interface SlotCandidates {
   doublers: Participant[];
 }
 
+// `respectWish` drops everyone whose monthly wish is used up. Optional slots
+// set it: an extra e-guitar is never worth scheduling someone more often than
+// they asked for. Required slots leave it off, so the wish only weighs in the
+// cost there and someone is still scheduled when nobody else can play.
 function slotCandidates(
   participants: Participant[],
   config: LineupConfig,
   assignment: DateAssignment,
   role: RoleConfig,
   date: string,
-  options: { yesOnly: boolean }
+  state: PlannerState,
+  options: { yesOnly: boolean; respectWish: boolean }
 ): SlotCandidates {
   const participantsByName = new Map(
     participants.map((participant) => [participant.name, participant])
@@ -118,8 +136,13 @@ function slotCandidates(
       return options.yesOnly
         ? availability === "yes"
         : availability === "yes" || availability === "maybe";
-    });
-  // Already coming that date, so their availability needs no second check.
+    })
+    .filter(
+      (participant) =>
+        !options.respectWish || hasRoomInWish(participant, date, state)
+    );
+  // Already coming that date, so their availability needs no second check,
+  // and a second slot adds no assignment, so neither does their wish.
   const doublers = scheduled
     .map((name) => participantsByName.get(name))
     .filter(
@@ -162,6 +185,24 @@ function leastBusy(
   }, null);
 }
 
+// Someone who answered «Vielleicht» on `date` and holds no other slot that
+// date, so leaving `role` frees them completely. Next to a «Ja» on a slot
+// above the minimum, such a person is not needed (see fillSlot).
+function maybeHolder(
+  config: LineupConfig,
+  assignment: DateAssignment,
+  role: RoleConfig,
+  date: string,
+  participantsByName: Map<string, Participant>
+): string | undefined {
+  const slots = assignmentSlots(config, assignment);
+  return (assignment.slots[role.id] ?? []).find(
+    (name) =>
+      participantsByName.get(name)?.availability[date] === "maybe" &&
+      slots.filter(([, slotName]) => slotName === name).length === 1
+  );
+}
+
 function recordAssignment(
   participant: Participant,
   date: string,
@@ -179,12 +220,29 @@ function recordAssignment(
   state.monthlyAssignmentCounts.set(participant.name, monthCounts);
 }
 
+function unrecordAssignment(
+  name: string,
+  date: string,
+  state: PlannerState
+): void {
+  state.assignmentCounts.set(name, (state.assignmentCounts.get(name) ?? 1) - 1);
+  const monthCounts = state.monthlyAssignmentCounts.get(name);
+  monthCounts?.set(monthOf(date), (monthCounts.get(monthOf(date)) ?? 1) - 1);
+}
+
 // Fills one slot of `role`. Required slots (up to the minimum) are shared
 // fairly among people who are not scheduled that date yet - doubling up is
 // only the fallback when nobody else is available. Optional slots prefer
 // someone who is there anyway (e.g. the worship leader brings the acoustic
 // guitar), so the extra needs no additional person.
+//
+// An optional slot only takes a «Ja». If someone with «Vielleicht» holds one
+// of the required slots of the role, the newcomer takes their place instead
+// of joining: with a «Ja» there, the «Vielleicht» is not needed any more, and
+// the extra slot stays open for the next «Ja».
 function fillSlot(
+  config: LineupConfig,
+  participantsByName: Map<string, Participant>,
   assignment: DateAssignment,
   role: RoleConfig,
   candidates: SlotCandidates,
@@ -200,7 +258,17 @@ function fillSlot(
     : doublerPick !== null;
   const chosen = doubling ? doublerPick : freePick;
   if (chosen === null) return false;
-  assignment.slots[role.id].push(chosen.name);
+  const replaced = required
+    ? undefined
+    : maybeHolder(config, assignment, role, date, participantsByName);
+  if (replaced === undefined) {
+    assignment.slots[role.id].push(chosen.name);
+  } else {
+    assignment.slots[role.id] = assignment.slots[role.id].map((name) =>
+      name === replaced ? chosen.name : name
+    );
+    unrecordAssignment(replaced, date, state);
+  }
   // A second slot on the same date is no additional assignment.
   if (!doubling) recordAssignment(chosen, date, dateIndex, state);
   return true;
@@ -282,6 +350,345 @@ export function collectPlanWarnings(
   return warnings.sort();
 }
 
+// One edit of a single slot list: someone leaves it, someone joins it, or
+// both (the newcomer takes the leaver's place).
+interface SlotChange {
+  date: string;
+  role: RoleConfig;
+  remove?: string;
+  add?: string;
+}
+
+// What the polish pass weighs, most important first. The first four are
+// problems to remove, `soft` only breaks ties between changes that remove
+// the same problems.
+interface PlanScore {
+  // Slots below a role's minimum.
+  missing: number;
+  // Assignments beyond someone's monthly wish plus MD_WISH_TOLERANCE.
+  overbookedBeyondTolerance: number;
+  // Dates without anyone on an MD slot who can be MD.
+  mdMissing: number;
+  // Assignments beyond someone's monthly wish.
+  overbooked: number;
+  // «Vielleicht» answers on a role that has more people than its minimum:
+  // dropping them would still leave the minimum covered.
+  needlessMaybes: number;
+  // Uneven load, «vielleicht» answers used and back-to-back weeks, weighted
+  // like the costs of the greedy passes.
+  soft: number;
+}
+
+// How often per month someone may be scheduled beyond their wish so that a
+// date gets an MD at all. Only a missing MD outranks the wish, and only by
+// this much: the tolerance sits between the two overbooking counts below,
+// so it is never used for anything else.
+const MD_WISH_TOLERANCE = 1;
+
+const HINT_KEYS = [
+  "missing",
+  "overbookedBeyondTolerance",
+  "mdMissing",
+  "overbooked",
+  "needlessMaybes",
+] as const;
+
+function compareScores(a: PlanScore, b: PlanScore, withSoft: boolean): number {
+  for (const key of HINT_KEYS) if (a[key] !== b[key]) return a[key] - b[key];
+  return withSoft ? a.soft - b.soft : 0;
+}
+
+function applyChanges(plan: Plan, changes: SlotChange[]): Plan {
+  const updated = { ...plan };
+  for (const { date, role, remove, add } of changes) {
+    const names = updated[date].slots[role.id] ?? [];
+    const next =
+      remove === undefined
+        ? [...names, add as string]
+        : add === undefined
+          ? names.filter((name) => name !== remove)
+          : names.map((name) => (name === remove ? add : name));
+    updated[date] = {
+      ...updated[date],
+      slots: { ...updated[date].slots, [role.id]: next },
+    };
+  }
+  return updated;
+}
+
+function hasMdCandidate(
+  config: LineupConfig,
+  assignment: DateAssignment,
+  participantsByName: Map<string, Participant>
+): boolean {
+  return config.roles.some(
+    (role) =>
+      role.canMd &&
+      (assignment.slots[role.id] ?? []).some(
+        (name) => participantsByName.get(name)?.can_md
+      )
+  );
+}
+
+// name -> month -> assignments, counting a combination of roles once.
+function monthlyCountsOf(
+  plan: Plan,
+  dates: string[],
+  config: LineupConfig
+): Map<string, Map<string, number>> {
+  const counts = new Map<string, Map<string, number>>();
+  dates.forEach((date) => {
+    scheduledNames(config, plan[date]).forEach((name) => {
+      const months = counts.get(name) ?? new Map<string, number>();
+      months.set(monthOf(date), (months.get(monthOf(date)) ?? 0) + 1);
+      counts.set(name, months);
+    });
+  });
+  return counts;
+}
+
+function scorePlan(
+  plan: Plan,
+  dates: string[],
+  config: LineupConfig,
+  participantsByName: Map<string, Participant>
+): PlanScore {
+  let missing = 0;
+  let mdMissing = 0;
+  let needlessMaybes = 0;
+  let maybes = 0;
+  let backToBack = 0;
+  const totals = new Map<string, number>();
+  let previous = new Set<string>();
+  dates.forEach((date) => {
+    const assignment = plan[date];
+    const slots = assignmentSlots(config, assignment);
+    config.roles.forEach((role) => {
+      const names = assignment.slots[role.id] ?? [];
+      missing += Math.max(0, role.min - names.length);
+      // Someone who doubles up is coming anyway, so their answer is no
+      // reason to drop them.
+      const maybeCount = names.filter(
+        (name) =>
+          participantsByName.get(name)?.availability[date] === "maybe" &&
+          slots.filter(([, slotName]) => slotName === name).length === 1
+      ).length;
+      needlessMaybes += Math.min(maybeCount, Math.max(0, names.length - role.min));
+    });
+    const names = new Set(scheduledNames(config, assignment));
+    names.forEach((name) => {
+      totals.set(name, (totals.get(name) ?? 0) + 1);
+      if (participantsByName.get(name)?.availability[date] === "maybe") maybes++;
+      if (previous.has(name)) backToBack++;
+    });
+    previous = names;
+    if (
+      mdEnabled(config) &&
+      !hasMdCandidate(config, assignment, participantsByName)
+    )
+      mdMissing++;
+  });
+  let overbooked = 0;
+  let overbookedBeyondTolerance = 0;
+  monthlyCountsOf(plan, dates, config).forEach((months, name) => {
+    const max = participantsByName.get(name)?.max_per_month;
+    if (max == null) return;
+    months.forEach((count) => {
+      overbooked += Math.max(0, count - max);
+      overbookedBeyondTolerance += Math.max(
+        0,
+        count - max - MD_WISH_TOLERANCE
+      );
+    });
+  });
+  // The sum of squares grows with every extra assignment of someone who
+  // already plays a lot: handing a slot from a person with `a` assignments
+  // to one with `b` changes it by 2 * (b - a + 1), so the factor 5 matches
+  // the 10 per assignment of the greedy cost.
+  let fairness = 0;
+  totals.forEach((count) => {
+    fairness += count * count;
+  });
+  return {
+    missing,
+    overbookedBeyondTolerance,
+    mdMissing,
+    overbooked,
+    needlessMaybes,
+    soft: fairness * 5 + maybes * 4 + backToBack * 3,
+  };
+}
+
+// The same rules as the greedy passes: a required slot takes «Ja» or
+// «Vielleicht», a slot above the minimum only «Ja» and only while the
+// person's monthly wish has room. Checked on the changed plan, so a swap
+// that keeps someone's count in the month the same passes.
+function changesAllowed(
+  plan: Plan,
+  changes: SlotChange[],
+  dates: string[],
+  config: LineupConfig,
+  participantsByName: Map<string, Participant>
+): boolean {
+  let monthlyCounts: Map<string, Map<string, number>> | null = null;
+  return changes.every(({ date, role, add }) => {
+    if (add === undefined) return true;
+    const participant = participantsByName.get(add);
+    if (!participant) return false;
+    const availability = participant.availability[date];
+    if ((plan[date].slots[role.id] ?? []).length <= role.min)
+      return availability === "yes" || availability === "maybe";
+    if (availability !== "yes") return false;
+    if (participant.max_per_month == null) return true;
+    monthlyCounts ??= monthlyCountsOf(plan, dates, config);
+    const count = monthlyCounts.get(add)?.get(monthOf(date)) ?? 0;
+    return count <= participant.max_per_month;
+  });
+}
+
+// Every change of one slot list that keeps the plan valid: drop someone
+// from a slot above the minimum, give a slot to someone who is not
+// scheduled that date, or fill a free slot.
+function singleChanges(
+  plan: Plan,
+  date: string,
+  config: LineupConfig,
+  participants: Participant[]
+): SlotChange[] {
+  const assignment = plan[date];
+  const scheduled = new Set(scheduledNames(config, assignment));
+  const changes: SlotChange[] = [];
+  config.roles.forEach((role) => {
+    const names = assignment.slots[role.id] ?? [];
+    const free = participants.filter(
+      (participant) =>
+        participant.roles.includes(role.id) &&
+        !scheduled.has(participant.name) &&
+        participant.availability[date] !== undefined &&
+        participant.availability[date] !== "no"
+    );
+    names.forEach((name) => {
+      if (names.length > role.min) changes.push({ date, role, remove: name });
+      free.forEach((participant) =>
+        changes.push({ date, role, remove: name, add: participant.name })
+      );
+    });
+    if (names.length < role.max)
+      free.forEach((participant) =>
+        changes.push({ date, role, add: participant.name })
+      );
+  });
+  return changes;
+}
+
+// The greedy passes walk the dates in order and cannot look ahead: they use
+// up someone's monthly wish early and then need them on a later date, or
+// spend the only MD of a month on a date where another MD would have been
+// there anyway. The polish tries small changes on the finished plan and
+// keeps one only when it removes a problem, in the order missing
+// instrument, wish exceeded by more than the MD tolerance, missing MD, wish
+// exceeded at all, a «Vielleicht» that is not needed. A change is either a
+// single slot edit or a move of someone with a monthly wish from one date to
+// another date in the same month, so their count stays the same while they
+// end up where they are needed most.
+function polishPlan(
+  plan: Plan,
+  dates: string[],
+  participants: Participant[],
+  config: LineupConfig
+): Plan {
+  const participantsByName = new Map(
+    participants.map((participant) => [participant.name, participant])
+  );
+  const withWish = participants.filter(
+    (participant) => participant.max_per_month != null
+  );
+  const months = [...new Set(dates.map(monthOf))];
+  let current = plan;
+  let currentScore = scorePlan(current, dates, config, participantsByName);
+
+  // Every accepted change removes at least one problem, so this ends.
+  for (;;) {
+    const monthlyCounts = monthlyCountsOf(current, dates, config);
+    const mdMissingDates = new Set(
+      dates.filter(
+        (date) =>
+          mdEnabled(config) &&
+          !hasMdCandidate(config, current[date], participantsByName)
+      )
+    );
+    // Only these edits can remove a problem by themselves: filling a slot
+    // below the minimum, taking a slot from someone who is overbooked that
+    // month or who said «Vielleicht» on a role above its minimum, or
+    // bringing someone who can be MD to a date without one. Scoring nothing
+    // else keeps large doodles fast.
+    const canHelp = ({ date, role, remove, add }: SlotChange): boolean => {
+      if (remove === undefined) {
+        if ((current[date].slots[role.id] ?? []).length < role.min)
+          return true;
+      } else {
+        const leaving = participantsByName.get(remove);
+        const max = leaving?.max_per_month;
+        if (
+          max != null &&
+          (monthlyCounts.get(remove)?.get(monthOf(date)) ?? 0) > max
+        )
+          return true;
+        if (
+          leaving?.availability[date] === "maybe" &&
+          (current[date].slots[role.id] ?? []).length > role.min
+        )
+          return true;
+      }
+      return (
+        add !== undefined &&
+        role.canMd &&
+        mdMissingDates.has(date) &&
+        participantsByName.get(add)?.can_md === true
+      );
+    };
+
+    const singles = dates.flatMap((date) =>
+      singleChanges(current, date, config, participants)
+    );
+    const moves: SlotChange[][] = singles
+      .filter(canHelp)
+      .map((change) => [change]);
+    withWish.forEach((participant) => {
+      months.forEach((month) => {
+        const inMonth = singles.filter(
+          (change) => monthOf(change.date) === month
+        );
+        const joins = inMonth.filter(
+          (change) => change.add === participant.name && canHelp(change)
+        );
+        const leaves = inMonth.filter(
+          (change) => change.remove === participant.name
+        );
+        joins.forEach((join) =>
+          leaves
+            .filter((leave) => leave.date !== join.date)
+            .forEach((leave) => moves.push([join, leave]))
+        );
+      });
+    });
+
+    let best: { plan: Plan; score: PlanScore } | null = null;
+    for (const changes of moves) {
+      const candidate = applyChanges(current, changes);
+      if (!changesAllowed(candidate, changes, dates, config, participantsByName))
+        continue;
+      const score = scorePlan(candidate, dates, config, participantsByName);
+      if (compareScores(score, currentScore, false) >= 0) continue;
+      if (best === null || compareScores(score, best.score, true) < 0)
+        best = { plan: candidate, score };
+    }
+    if (best === null) return current;
+    current = best.plan;
+    currentScore = best.score;
+  }
+}
+
 // Fits a plan to a changed list of dates: assignments of the remaining dates
 // stay as they are, removed dates drop out and new dates start empty, ready
 // to be filled by hand or by regenerating the plan.
@@ -312,6 +719,9 @@ export function generatePlan(
   );
   const requiredRoles = config.roles.filter((role) => role.min > 0);
   const optionalRoles = config.roles.filter((role) => role.min === 0);
+  const participantsByName = new Map(
+    participants.map((participant) => [participant.name, participant])
+  );
 
   // Pass 1: fill the required minimum of every role for every date,
   // balancing total load and avoiding back-to-back weeks where possible.
@@ -329,7 +739,8 @@ export function generatePlan(
             assignment,
             role,
             date,
-            { yesOnly: false }
+            state,
+            { yesOnly: false, respectWish: false }
           );
           return {
             role,
@@ -352,6 +763,8 @@ export function generatePlan(
         return entry.spare < best.spare ? entry : best;
       });
       fillSlot(
+        config,
+        participantsByName,
         assignment,
         next.role,
         next.candidates,
@@ -378,10 +791,21 @@ export function generatePlan(
             assignment,
             role,
             date,
-            { yesOnly: true }
+            state,
+            { yesOnly: true, respectWish: true }
           );
           if (
-            !fillSlot(assignment, role, candidates, false, date, dateIndex, state)
+            !fillSlot(
+              config,
+              participantsByName,
+              assignment,
+              role,
+              candidates,
+              false,
+              date,
+              dateIndex,
+              state
+            )
           )
             break;
         }
@@ -389,13 +813,13 @@ export function generatePlan(
     });
   });
 
-  // Pass 4: pick a musical director per date from the people on an
+  // Pass 4: fix what the greedy passes could not see coming, see polishPlan.
+  const polished = polishPlan(plan, sortedDates, participants, config);
+
+  // Pass 5: pick a musical director per date from the people on an
   // MD-eligible slot that date.
-  const participantsByName = new Map(
-    participants.map((participant) => [participant.name, participant])
-  );
   sortedDates.forEach((date) => {
-    const assignment = plan[date];
+    const assignment = polished[date];
     const mdCandidates = [
       ...new Set(
         config.roles
@@ -416,7 +840,7 @@ export function generatePlan(
   });
 
   return {
-    plan,
-    warnings: collectPlanWarnings(sortedDates, participants, plan, config),
+    plan: polished,
+    warnings: collectPlanWarnings(sortedDates, participants, polished, config),
   };
 }

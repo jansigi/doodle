@@ -21,6 +21,19 @@ manuell angepasst und als PDF exportiert werden kann.
   inklusive MD (Tag auf einer der eingeteilten Personen)
 - **Fairness:** Alle spielen ähnlich oft, möglichst nicht zwei Wochen
   hintereinander; «Vielleicht» wird nur genutzt wenn nötig
+- **Zusatzplätze nur mit «Ja»:** Plätze über dem Minimum (z.B. die 2.
+  E-Gitarre) bekommen nur Leute, die «Ja» gesagt haben. Steht in der Rolle
+  schon jemand mit «Vielleicht», übernimmt das «Ja» dessen Platz, denn dann
+  wird das «Vielleicht» nicht mehr gebraucht
+- **Wunsch «max. pro Monat»:** Zusätzliche Plätze über dem Minimum (z.B.
+  die 2. E-Gitarre) bekommt nur, wer seinen Monatswunsch noch nicht
+  ausgeschöpft hat. Darüber eingeteilt wird nur, wer für das Minimum
+  gebraucht wird und sonst niemand kann. Einzige Ausnahme: Damit ein
+  Termin überhaupt einen MD hat, darf jemand höchstens 1× pro Monat über
+  seinen Wunsch eingeteilt werden, und auch dann nur auf einem
+  Pflichtplatz. Ein Feinschliff nach dem ersten Durchgang verschiebt
+  Einsätze innerhalb des Monats, damit Wünsche eingehalten werden und MDs
+  dort landen, wo sonst keiner wäre
 - **Warnungen,** wo die Ziel-Besetzung nicht erreicht werden kann
 - **Plan-Editor** für manuelle Anpassungen, Wieder-Öffnen und Neu-Generieren
 - **Titel und Termine nachträglich ändern** im Admin-Bereich: Entfernte
