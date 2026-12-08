@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  LoaderCircle,
   Minus,
   Pencil,
   Plus,
@@ -138,6 +139,9 @@ export function LineupSummary({
                     {role.canMd && (
                       <span className="badge badge-indigo">MD möglich</span>
                     )}
+                    {role.onlyCombined && (
+                      <span className="badge badge-neutral">Nur kombiniert</span>
+                    )}
                   </span>
                   <span className="whitespace-nowrap tabular-nums text-slate-600">
                     {peopleCount(role)}
@@ -182,7 +186,21 @@ function newRole(singing: boolean): RoleConfig {
     max: 1,
     // Most instruments can lead the band, singers usually do not.
     canMd: !singing,
+    onlyCombined: false,
   };
+}
+
+// A role that is only played together with another one loses that setting
+// with its last combination: nobody could be scheduled on it otherwise.
+function withoutStrandedRoles(
+  roles: RoleConfig[],
+  combinations: Array<[RoleId, RoleId]>
+): RoleConfig[] {
+  return roles.map((role) =>
+    role.onlyCombined && !combinations.some((pair) => pair.includes(role.id))
+      ? { ...role, onlyCombined: false }
+      : role
+  );
 }
 
 // Empty number inputs stay NaN while typing - the validation rejects them.
@@ -194,10 +212,22 @@ type EditorTab = "roles" | "combinations";
 
 export function LineupEditorDialog({
   initial,
+  applyLabel = "Übernehmen",
+  busy = false,
+  error: saveError = null,
+  notes,
   onCancel,
   onApply,
 }: {
   initial: LineupConfig;
+  applyLabel?: string;
+  // While the caller stores the lineup (admin page).
+  busy?: boolean;
+  // A failed save, shown where validation errors appear.
+  error?: string | null;
+  // What the change means for existing answers and the plan, e.g. when a
+  // role is removed. Gets the roles of `initial` that are gone.
+  notes?: (removedRoles: RoleConfig[]) => React.ReactNode;
   onCancel: () => void;
   onApply: (config: LineupConfig) => void;
 }) {
@@ -209,7 +239,12 @@ export function LineupEditorDialog({
   const [focusRoleId, setFocusRoleId] = useState<string | null>(null);
 
   const parsed = parseLineupConfig({ roles, combinations });
-  const error = "error" in parsed ? parsed.error : null;
+  const validationError = "error" in parsed ? parsed.error : null;
+  const error = validationError ?? saveError;
+  const removedRoles = initial.roles.filter(
+    (role) => !roles.some((current) => current.id === role.id)
+  );
+  const notesContent = notes?.(removedRoles);
 
   function updateRole(id: string, changes: Partial<RoleConfig>) {
     setRoles((current) =>
@@ -235,8 +270,16 @@ export function LineupEditorDialog({
 
   // A removed role takes its combinations with it.
   function removeRole(id: string) {
-    setRoles((current) => current.filter((role) => role.id !== id));
-    setCombinations((current) => current.filter((pair) => !pair.includes(id)));
+    const remainingCombinations = combinations.filter(
+      (pair) => !pair.includes(id)
+    );
+    setRoles((current) =>
+      withoutStrandedRoles(
+        current.filter((role) => role.id !== id),
+        remainingCombinations
+      )
+    );
+    setCombinations(remainingCombinations);
   }
 
   // Moves within the role's own group (singing or instruments).
@@ -263,18 +306,18 @@ export function LineupEditorDialog({
   }
 
   function toggleCombination(a: RoleId, b: RoleId) {
-    setCombinations((current) => {
-      const exists = current.some(
-        ([first, second]) =>
-          (first === a && second === b) || (first === b && second === a)
-      );
-      return exists
-        ? current.filter(
-            ([first, second]) =>
-              !((first === a && second === b) || (first === b && second === a))
-          )
-        : [...current, [a, b]];
-    });
+    const exists = combinations.some(
+      ([first, second]) =>
+        (first === a && second === b) || (first === b && second === a)
+    );
+    const updated: Array<[RoleId, RoleId]> = exists
+      ? combinations.filter(
+          ([first, second]) =>
+            !((first === a && second === b) || (first === b && second === a))
+        )
+      : [...combinations, [a, b]];
+    setCombinations(updated);
+    setRoles((current) => withoutStrandedRoles(current, updated));
   }
 
   function apply() {
@@ -360,9 +403,18 @@ export function LineupEditorDialog({
             roles={roles}
             combinations={combinations}
             onToggle={toggleCombination}
+            onSetOnlyCombined={(id, onlyCombined) =>
+              updateRole(id, { onlyCombined })
+            }
           />
         )}
       </div>
+
+      {notesContent && (
+        <div className="space-y-2 border-t border-slate-100 px-6 py-3.5 text-sm leading-relaxed text-slate-600">
+          {notesContent}
+        </div>
+      )}
 
       <DialogFooter>
         <button
@@ -392,10 +444,11 @@ export function LineupEditorDialog({
         <button
           type="button"
           onClick={apply}
-          disabled={error !== null}
+          disabled={validationError !== null || busy}
           className="btn btn-primary"
         >
-          Übernehmen
+          {busy && <LoaderCircle className="animate-spin" aria-hidden />}
+          {applyLabel}
         </button>
       </DialogFooter>
     </Dialog>
@@ -409,10 +462,12 @@ function CombinationEditor({
   roles,
   combinations,
   onToggle,
+  onSetOnlyCombined,
 }: {
   roles: RoleConfig[];
   combinations: Array<[RoleId, RoleId]>;
   onToggle: (a: RoleId, b: RoleId) => void;
+  onSetOnlyCombined: (id: RoleId, onlyCombined: boolean) => void;
 }) {
   const ordered = inPlanOrder(roles);
   const [selectedId, setSelectedId] = useState<RoleId | undefined>(
@@ -541,6 +596,35 @@ function CombinationEditor({
               );
             })}
           </div>
+          <label
+            className={`mt-5 flex items-start gap-3 border-t border-slate-100 pt-4 ${
+              countFor(selected.id) > 0 ? "cursor-pointer" : "cursor-not-allowed"
+            }`}
+          >
+            <input
+              type="checkbox"
+              className="checkbox mt-0.5 disabled:cursor-not-allowed"
+              checked={selected.onlyCombined}
+              disabled={countFor(selected.id) === 0}
+              onChange={(event) =>
+                onSetOnlyCombined(selected.id, event.target.checked)
+              }
+            />
+            <span className="min-w-0">
+              <span
+                className={`block text-sm font-medium ${
+                  countFor(selected.id) > 0 ? "text-slate-900" : "text-slate-500"
+                }`}
+              >
+                Nur zusammen mit einer dieser Rollen
+              </span>
+              <span className="mt-0.5 block text-[13px] leading-relaxed text-slate-600">
+                {countFor(selected.id) > 0
+                  ? `${displayLabel(selected)} wird nur eingeteilt, wenn dieselbe Person am Termin auch eine der gewählten Rollen übernimmt.`
+                  : "Wähle zuerst oben mindestens eine Rolle."}
+              </span>
+            </span>
+          </label>
         </div>
       </div>
 

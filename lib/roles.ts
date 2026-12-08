@@ -12,6 +12,7 @@ export const DEFAULT_LINEUP: LineupConfig = {
       min: 1,
       max: 1,
       canMd: false,
+      onlyCombined: false,
     },
     {
       id: "vocal",
@@ -20,6 +21,7 @@ export const DEFAULT_LINEUP: LineupConfig = {
       min: 4,
       max: 4,
       canMd: false,
+      onlyCombined: false,
     },
     {
       id: "bass",
@@ -28,6 +30,7 @@ export const DEFAULT_LINEUP: LineupConfig = {
       min: 1,
       max: 1,
       canMd: true,
+      onlyCombined: false,
     },
     {
       id: "egit",
@@ -36,15 +39,18 @@ export const DEFAULT_LINEUP: LineupConfig = {
       min: 1,
       max: 2,
       canMd: true,
+      onlyCombined: false,
     },
     {
-      // Optional, may double with a singing role, not MD-eligible.
+      // Optional and only played by someone who sings that date, not
+      // MD-eligible.
       id: "aguitar",
       label: "A-Gitarre",
       singing: false,
       min: 0,
       max: 1,
       canMd: false,
+      onlyCombined: true,
     },
     {
       id: "drums",
@@ -53,6 +59,7 @@ export const DEFAULT_LINEUP: LineupConfig = {
       min: 1,
       max: 1,
       canMd: true,
+      onlyCombined: false,
     },
     {
       id: "keys",
@@ -61,6 +68,7 @@ export const DEFAULT_LINEUP: LineupConfig = {
       min: 1,
       max: 1,
       canMd: true,
+      onlyCombined: false,
     },
   ],
   combinations: [
@@ -123,7 +131,8 @@ export function lineupsEqual(a: LineupConfig, b: LineupConfig): boolean {
         role.singing === other.singing &&
         role.min === other.min &&
         role.max === other.max &&
-        role.canMd === other.canMd
+        role.canMd === other.canMd &&
+        role.onlyCombined === other.onlyCombined
       );
     }) &&
     a.combinations.length === b.combinations.length &&
@@ -189,6 +198,8 @@ export function parseLineupConfig(
       min: min as number,
       max: max as number,
       canMd: Boolean(rawRole.canMd),
+      // Lineups saved before the setting existed play every role alone.
+      onlyCombined: Boolean(rawRole.onlyCombined),
     });
   }
   const orderedRoles = [
@@ -236,6 +247,17 @@ export function parseLineupConfig(
       position.get(x[0])! - position.get(y[0])! ||
       position.get(x[1])! - position.get(y[1])!
   );
+
+  // Without a combination such a role could never be given to anyone.
+  const stranded = orderedRoles.find(
+    (role) =>
+      role.onlyCombined &&
+      !combinations.some((pair) => pair.includes(role.id))
+  );
+  if (stranded)
+    return {
+      error: `${stranded.label}: «Nur zusammen mit einer dieser Rollen» braucht mindestens eine Kombination`,
+    };
 
   return { config: { roles: orderedRoles, combinations } };
 }

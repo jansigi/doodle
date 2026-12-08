@@ -7,7 +7,7 @@ import {
   planForDates,
 } from "@/lib/planner";
 import { normalizePlan, normalizeRoles } from "@/lib/migrate";
-import { storedLineup } from "@/lib/roles";
+import { parseLineupConfig, storedLineup } from "@/lib/roles";
 import { parseDates } from "@/lib/dates";
 import type { Participant, Plan } from "@/lib/types";
 
@@ -19,6 +19,7 @@ type AdminAction =
   | "updatePlan"
   | "updateDates"
   | "updateTitle"
+  | "updateConfig"
   | "deleteParticipant";
 
 export async function POST(
@@ -45,8 +46,17 @@ export async function POST(
   if (!passwordValid)
     return NextResponse.json({ error: "Falsches Passwort" }, { status: 401 });
 
-  const config = storedLineup(doodle.config);
+  let config = storedLineup(doodle.config);
   let dates: string[] = doodle.dates;
+
+  // A new lineup applies to everything below: the answers are read with it
+  // (roles that are gone drop out) and the plan is fitted to it.
+  if (action === "updateConfig") {
+    const parsed = parseLineupConfig(body.config);
+    if ("error" in parsed)
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    config = parsed.config;
+  }
 
   if (action === "deleteParticipant") {
     const participantName: string = (body.participantName ?? "").trim();
@@ -86,6 +96,16 @@ export async function POST(
     updates.dates = dates;
     // The plan follows the dates right away, so it never shows a removed
     // date or lacks a row for a new one.
+    const existingPlan = normalizePlan(doodle.plan, config);
+    if (existingPlan) {
+      const plan = planForDates(existingPlan, dates, config);
+      updates.plan = plan;
+      updates.warnings = collectPlanWarnings(dates, participants, plan, config);
+    }
+  } else if (action === "updateConfig") {
+    updates.config = config;
+    // Columns of removed roles drop out of the plan with their assignments,
+    // new roles start empty. Everything else stays as it is.
     const existingPlan = normalizePlan(doodle.plan, config);
     if (existingPlan) {
       const plan = planForDates(existingPlan, dates, config);

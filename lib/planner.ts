@@ -128,7 +128,9 @@ function slotCandidates(
     participants.map((participant) => [participant.name, participant])
   );
   const scheduled = scheduledNames(config, assignment);
-  const free = participants
+  // A role that is only played together with another one goes to doublers
+  // alone.
+  const free = (role.onlyCombined ? [] : participants)
     .filter((participant) => participant.roles.includes(role.id))
     .filter((participant) => !scheduled.includes(participant.name))
     .filter((participant) => {
@@ -530,6 +532,20 @@ function changesAllowed(
   config: LineupConfig,
   participantsByName: Map<string, Participant>
 ): boolean {
+  // Nobody may be left on a role that is only played together with another
+  // one, e.g. after their vocal slot went to someone else.
+  const strandedOnDate = changes.some(({ date }) => {
+    const slots = assignmentSlots(config, plan[date]);
+    return slots.some(
+      ([role, name]) =>
+        role.onlyCombined &&
+        !slots.some(
+          ([otherRole, otherName]) =>
+            otherName === name && rolesCombinable(config, role, otherRole)
+        )
+    );
+  });
+  if (strandedOnDate) return false;
   let monthlyCounts: Map<string, Map<string, number>> | null = null;
   return changes.every(({ date, role, add }) => {
     if (add === undefined) return true;
@@ -560,8 +576,11 @@ function singleChanges(
   const changes: SlotChange[] = [];
   config.roles.forEach((role) => {
     const names = assignment.slots[role.id] ?? [];
+    // Someone not scheduled that date can never take a role that is only
+    // played together with another one.
     const free = participants.filter(
       (participant) =>
+        !role.onlyCombined &&
         participant.roles.includes(role.id) &&
         !scheduled.has(participant.name) &&
         participant.availability[date] !== undefined &&
