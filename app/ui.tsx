@@ -70,7 +70,7 @@ export function Dialog({
   return (
     <div
       role="presentation"
-      className="fixed inset-0 z-modal flex items-end justify-center bg-slate-900/30 p-3 animate-fade-in sm:items-center sm:p-6"
+      className="fixed inset-0 z-modal flex items-end justify-center bg-slate-900/30 p-3 dark:bg-black/60 animate-fade-in sm:items-center sm:p-6"
       // Mouse down instead of click: dragging a text selection out of the
       // panel must not close it.
       onMouseDown={(event) => {
@@ -83,7 +83,7 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={labelledBy}
         tabIndex={-1}
-        className={`flex max-h-[calc(100dvh-1.5rem)] w-full ${DIALOG_WIDTHS[size]} flex-col overflow-hidden rounded-xl bg-white shadow-dialog animate-dialog-in focus:outline-none sm:max-h-[calc(100dvh-3rem)]`}
+        className={`flex max-h-[calc(100dvh-1.5rem)] w-full ${DIALOG_WIDTHS[size]} flex-col overflow-hidden rounded-xl bg-surface shadow-dialog animate-dialog-in focus:outline-none sm:max-h-[calc(100dvh-3rem)]`}
       >
         {children}
       </div>
@@ -187,7 +187,7 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center px-4 py-12 text-center animate-rise-in">
-      <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-slate-600 shadow-card ring-1 ring-slate-200 [&_svg]:h-5 [&_svg]:w-5">
+      <span className="grid h-11 w-11 place-items-center rounded-full bg-surface text-slate-600 shadow-card ring-1 ring-slate-200 [&_svg]:h-5 [&_svg]:w-5">
         {icon}
       </span>
       <h2 className="mt-4 text-base font-semibold text-slate-900">{title}</h2>
@@ -281,8 +281,8 @@ export function ToggleChip({
           : "h-9 px-3 text-[13px]"
       } ${
         pressed
-          ? "border-indigo-600 bg-indigo-50 text-indigo-900 shadow-[inset_0_0_0_1px_theme(colors.indigo.600)]"
-          : "border-slate-200 bg-white text-slate-700 shadow-xs hover:border-slate-300 hover:text-slate-900"
+          ? "border-indigo-600 bg-indigo-50 text-indigo-900 shadow-[inset_0_0_0_1px_rgb(var(--indigo-600))]"
+          : "border-slate-200 bg-surface text-slate-700 shadow-xs hover:border-slate-300 hover:text-slate-900"
       }`}
     >
       <span

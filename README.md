@@ -14,18 +14,36 @@ manuell angepasst und als PDF exportiert werden kann.
   Celebration (Mindest- und Höchstanzahl) festlegen und bestimmen, welche
   Rollen MD sein können. Unter «Kombinationen» wird pro Rollenpaar
   festgelegt, was dieselbe Person am gleichen Termin zusammen übernehmen
-  darf (z.B. Vocals + Drums, aber nicht Worship Leader + Drums)
+  darf (z.B. Vocals + Drums, aber nicht Worship Leader + Drums). Eine
+  Rolle kann zudem auf «Nur zusammen mit einer dieser Rollen» stehen: Dann
+  wird sie nur eingeteilt, wenn dieselbe Person am Termin auch eine der
+  kombinierten Rollen übernimmt (Standard bei der A-Gitarre, die nur zum
+  eigenen Gesang gespielt wird)
 - **Teilnehmer-Link:** Name, Rollen aus der konfigurierten Besetzung,
   optional MD und pro Datum Ja / Vielleicht / Nein
 - **Automatischer Plan** beim Schliessen nach der konfigurierten Besetzung,
   inklusive MD (Tag auf einer der eingeteilten Personen)
 - **Fairness:** Alle spielen ähnlich oft, möglichst nicht zwei Wochen
   hintereinander; «Vielleicht» wird nur genutzt wenn nötig
+- **Zusatzplätze nur mit «Ja»:** Plätze über dem Minimum (z.B. die 2.
+  E-Gitarre) bekommen nur Leute, die «Ja» gesagt haben. Steht in der Rolle
+  schon jemand mit «Vielleicht», übernimmt das «Ja» dessen Platz, denn dann
+  wird das «Vielleicht» nicht mehr gebraucht
+- **Wunsch «max. pro Monat»:** Zusätzliche Plätze über dem Minimum (z.B.
+  die 2. E-Gitarre) bekommt nur, wer seinen Monatswunsch noch nicht
+  ausgeschöpft hat. Darüber eingeteilt wird nur, wer für das Minimum
+  gebraucht wird und sonst niemand kann. Einzige Ausnahme: Damit ein
+  Termin überhaupt einen MD hat, darf jemand höchstens 1× pro Monat über
+  seinen Wunsch eingeteilt werden, und auch dann nur auf einem
+  Pflichtplatz. Ein Feinschliff nach dem ersten Durchgang verschiebt
+  Einsätze innerhalb des Monats, damit Wünsche eingehalten werden und MDs
+  dort landen, wo sonst keiner wäre
 - **Warnungen,** wo die Ziel-Besetzung nicht erreicht werden kann
 - **Plan-Editor** für manuelle Anpassungen, Wieder-Öffnen und Neu-Generieren
-- **Titel und Termine nachträglich ändern** im Admin-Bereich: Entfernte
-  Termine fallen samt Einteilung aus dem Plan, neue Termine starten im Plan
-  leer
+- **Titel, Termine und Besetzung nachträglich ändern** im Admin-Bereich:
+  Entfernte Termine fallen samt Einteilung aus dem Plan, neue Termine
+  starten im Plan leer. Bei einer entfernten Rolle fällt ihre Spalte aus dem
+  Plan und die Angabe aus den Einträgen, neue Rollen starten leer
 - **PDF-Export** als Quer-Tabelle (Datum × Rollen)
 
 ## Setup

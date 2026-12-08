@@ -481,7 +481,7 @@ export default function ParticipantPage() {
           </div>
         ))}
         {hasMdRole(roles) && (
-          <label className="flex animate-pop-in cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-white p-3.5 shadow-xs transition-colors hover:bg-slate-50">
+          <label className="flex animate-pop-in cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-surface p-3.5 shadow-xs transition-colors hover:bg-slate-50">
             <input
               type="checkbox"
               className="checkbox mt-0.5"
@@ -524,7 +524,7 @@ export default function ParticipantPage() {
                 onClick={() => setMaxPerMonth(option.value)}
                 className={`h-10 min-w-[3rem] rounded-md px-3.5 text-sm font-medium transition-[color,background-color,box-shadow] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 sm:h-9 ${
                   selected
-                    ? "bg-white text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)]"
+                    ? "bg-raised text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -608,7 +608,7 @@ export default function ParticipantPage() {
       >
         <div className="h-11" />
       </div>
-      <div className="fixed inset-x-0 bottom-0 z-bar border-t border-slate-200 bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:sticky sm:inset-x-auto sm:bottom-4 sm:mt-8 sm:rounded-xl sm:border sm:pb-3 sm:shadow-popover">
+      <div className="fixed inset-x-0 bottom-0 z-bar border-t border-slate-200 bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:sticky sm:inset-x-auto sm:bottom-4 sm:mt-8 sm:rounded-xl sm:border sm:pb-3 sm:shadow-popover">
         <div className="flex items-center gap-4">
           <div className="min-w-0 flex-1 text-sm" aria-live="polite">
             {error ? (
@@ -700,7 +700,7 @@ function AvailabilityPicker({
             className={`flex h-10 items-center justify-center gap-1.5 rounded-md text-[13px] font-medium transition-[color,background-color,box-shadow] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 sm:h-9 sm:text-sm [&_svg]:hidden [&_svg]:h-3.5 [&_svg]:w-3.5 sm:[&_svg]:block ${
               selected
                 ? `${option.activeClass} shadow-xs ring-1 ring-inset`
-                : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
+                : "text-slate-600 hover:bg-raised/60 hover:text-slate-900"
             }`}
           >
             {option.icon}

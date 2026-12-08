@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { AudioLines } from "lucide-react";
+import { THEME_SCRIPT, ThemeSwitch } from "./theme-switch";
 import "./globals.css";
 
 const geistSans = localFont({
@@ -26,9 +27,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="de">
+    // The theme script adds the `dark` class before React hydrates.
+    <html lang="de" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
-        <header className="border-b border-slate-200/80 bg-white">
+        <header className="border-b border-slate-200/80 bg-surface">
           {/* Not a link: band members land on their doodle and should not
               wander off to the create page. */}
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-2.5 px-4 sm:px-6">
@@ -38,6 +43,9 @@ export default function RootLayout({
             <span className="text-sm font-semibold tracking-tight text-slate-900">
               Worship-Band-Planer
             </span>
+            <div className="ml-auto">
+              <ThemeSwitch />
+            </div>
           </div>
         </header>
         <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">

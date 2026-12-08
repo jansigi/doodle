@@ -2,13 +2,162 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The palette behind every Tailwind color class (see tailwind.config.ts),
+   as RGB channels. Light is Tailwind's own palette. Dark keeps the meaning
+   of each step instead of its lightness: 50-300 stay the quiet fills and
+   hairlines next to the surface, 500 the vivid accent, 700-950 the text that
+   sits on a tinted fill. So `bg-green-50 text-green-700` reads as a soft
+   green badge in both themes. Contrast of every text pairing is at least
+   4.5:1 in both. */
 @layer base {
   :root {
     color-scheme: light;
+    --canvas: 248 250 252;
+    --surface: 255 255 255;
+    --raised: 255 255 255;
+    --slate-50: 248 250 252;
+    --slate-100: 241 245 249;
+    --slate-200: 226 232 240;
+    --slate-300: 203 213 225;
+    --slate-400: 148 163 184;
+    --slate-500: 100 116 139;
+    --slate-600: 71 85 105;
+    --slate-700: 51 65 85;
+    --slate-800: 30 41 59;
+    --slate-900: 15 23 42;
+    --slate-950: 2 6 23;
+    --indigo-50: 238 242 255;
+    --indigo-100: 224 231 255;
+    --indigo-200: 199 210 254;
+    --indigo-300: 165 180 252;
+    --indigo-400: 129 140 248;
+    --indigo-500: 99 102 241;
+    --indigo-600: 79 70 229;
+    --indigo-700: 67 56 202;
+    --indigo-800: 55 48 163;
+    --indigo-900: 49 46 129;
+    --indigo-950: 30 27 75;
+    --green-50: 240 253 244;
+    --green-100: 220 252 231;
+    --green-200: 187 247 208;
+    --green-300: 134 239 172;
+    --green-400: 74 222 128;
+    --green-500: 34 197 94;
+    --green-600: 22 163 74;
+    --green-700: 21 128 61;
+    --green-800: 22 101 52;
+    --green-900: 20 83 45;
+    --green-950: 5 46 22;
+    --amber-50: 255 251 235;
+    --amber-100: 254 243 199;
+    --amber-200: 253 230 138;
+    --amber-300: 252 211 77;
+    --amber-400: 251 191 36;
+    --amber-500: 245 158 11;
+    --amber-600: 217 119 6;
+    --amber-700: 180 83 9;
+    --amber-800: 146 64 14;
+    --amber-900: 120 53 15;
+    --amber-950: 69 26 3;
+    --red-50: 254 242 242;
+    --red-100: 254 226 226;
+    --red-200: 254 202 202;
+    --red-300: 252 165 165;
+    --red-400: 248 113 113;
+    --red-500: 239 68 68;
+    --red-600: 220 38 38;
+    --red-700: 185 28 28;
+    --red-800: 153 27 27;
+    --red-900: 127 29 29;
+    --red-950: 69 10 10;
+
+    --shadow-xs: 0 1px 2px 0 rgb(15 23 42 / 0.04);
+    --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.03);
+    --shadow-popover: 0 0 0 1px rgb(15 23 42 / 0.06), 0 10px 24px -8px rgb(15 23 42 / 0.18);
+    --shadow-dialog: 0 0 0 1px rgb(15 23 42 / 0.06), 0 24px 48px -12px rgb(15 23 42 / 0.3);
+  }
+
+  /* A cool, near-neutral dark: the page is the darkest layer, cards and
+     dialogs sit one step above it, separated by hairlines rather than
+     shadows. */
+  .dark {
+    color-scheme: dark;
+    --canvas: 11 12 15;
+    --surface: 20 21 25;
+    --raised: 46 48 56;
+    --slate-50: 27 28 33;
+    --slate-100: 34 36 42;
+    --slate-200: 42 44 51;
+    --slate-300: 56 59 68;
+    --slate-400: 98 102 114;
+    --slate-500: 136 141 153;
+    --slate-600: 163 168 178;
+    --slate-700: 192 196 204;
+    --slate-800: 216 219 225;
+    --slate-900: 236 238 241;
+    --slate-950: 246 247 249;
+    --indigo-50: 31 32 50;
+    --indigo-100: 36 37 63;
+    --indigo-200: 45 46 84;
+    --indigo-300: 57 59 114;
+    --indigo-400: 73 76 152;
+    --indigo-500: 108 112 236;
+    --indigo-600: 92 94 222;
+    --indigo-700: 152 155 242;
+    --indigo-800: 182 184 246;
+    --indigo-900: 211 212 249;
+    --indigo-950: 233 234 252;
+    --green-50: 24 42 35;
+    --green-100: 26 53 40;
+    --green-200: 29 71 48;
+    --green-300: 33 96 59;
+    --green-400: 39 128 74;
+    --green-500: 52 199 106;
+    --green-600: 30 160 80;
+    --green-700: 113 216 151;
+    --green-800: 154 227 181;
+    --green-900: 194 238 210;
+    --green-950: 225 247 233;
+    --amber-50: 46 38 27;
+    --amber-100: 60 47 28;
+    --amber-200: 82 62 29;
+    --amber-300: 112 82 31;
+    --amber-400: 152 108 34;
+    --amber-500: 240 166 40;
+    --amber-600: 214 132 18;
+    --amber-700: 245 193 105;
+    --amber-800: 248 211 148;
+    --amber-900: 251 228 191;
+    --amber-950: 253 242 223;
+    --red-50: 46 29 32;
+    --red-100: 60 33 36;
+    --red-200: 82 39 42;
+    --red-300: 112 48 51;
+    --red-400: 152 60 62;
+    --red-500: 240 86 86;
+    --red-600: 220 56 56;
+    --red-700: 245 137 137;
+    --red-800: 248 171 171;
+    --red-900: 251 204 204;
+    --red-950: 253 230 230;
+
+    --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-popover: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.7);
+    --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.08), 0 24px 56px -12px rgb(0 0 0 / 0.8);
+  }
+
+  /* Switching the theme recolors everything in one frame, instead of only
+     the elements that happen to have a color transition. */
+  .theme-switching,
+  .theme-switching *,
+  .theme-switching *::before,
+  .theme-switching *::after {
+    transition: none !important;
   }
 
   body {
-    @apply bg-slate-50 font-sans text-slate-900 antialiased;
+    @apply bg-canvas font-sans text-slate-900 antialiased;
   }
 
   h1,
@@ -24,10 +173,12 @@
 
 /* The small shared vocabulary every screen is built from. Contrast is
    checked against WCAG AA: filled buttons darken on hover instead of
-   lightening, so white text never drops below 4.5:1. */
+   lightening, so white text never drops below 4.5:1. In dark mode the
+   700/800 steps are text colors, so filled buttons name their own fills
+   there: a shade that lightens on hover and still keeps 4.5:1. */
 @layer components {
   .btn {
-    @apply inline-flex h-9 shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-white active:translate-y-px disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex h-9 shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 active:translate-y-px disabled:pointer-events-none disabled:opacity-50;
   }
   /* :where keeps this a default: a size class on the icon still wins. */
   .btn :where(svg) {
@@ -44,10 +195,10 @@
   }
 
   .btn-primary {
-    @apply bg-indigo-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(30_27_75/0.24)] hover:bg-indigo-700;
+    @apply bg-indigo-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(30_27_75/0.24)] hover:bg-indigo-700 dark:hover:bg-[#6264e2];
   }
   .btn-secondary {
-    @apply border border-slate-200 bg-white text-slate-800 shadow-xs hover:border-slate-300 hover:bg-slate-50;
+    @apply border border-slate-200 bg-surface text-slate-800 shadow-xs hover:border-slate-300 hover:bg-slate-50;
   }
   .btn-ghost {
     @apply text-slate-600 hover:bg-slate-100 hover:text-slate-900;
@@ -56,16 +207,16 @@
     @apply text-red-700 hover:bg-red-50 hover:text-red-800;
   }
   .btn-destructive {
-    @apply bg-red-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(69_10_10/0.24)] hover:bg-red-700;
+    @apply bg-red-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(69_10_10/0.24)] hover:bg-red-700 dark:bg-[#c43232] dark:hover:bg-[#ce3a3a];
   }
   .btn-warning {
     @apply border border-amber-200 bg-amber-50 text-amber-900 shadow-xs hover:border-amber-300 hover:bg-amber-100;
   }
   .btn-caution {
-    @apply bg-amber-700 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(69_26_3/0.24)] hover:bg-amber-800;
+    @apply bg-amber-700 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(69_26_3/0.24)] hover:bg-amber-800 dark:bg-[#9c590b] dark:hover:bg-[#a8620c];
   }
   .btn-success {
-    @apply bg-green-700 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(5_46_22/0.24)] hover:bg-green-800;
+    @apply bg-green-700 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(5_46_22/0.24)] hover:bg-green-800 dark:bg-[#187a41] dark:hover:bg-[#1c8548];
   }
 
   .field-label {
@@ -74,7 +225,7 @@
 
   /* 16px text on phones: iOS zooms into any smaller input on focus. */
   .input {
-    @apply block h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 shadow-xs transition-[border-color,box-shadow] duration-150 ease-out-quart placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-[3px] focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 sm:h-9 sm:text-sm;
+    @apply block h-11 w-full rounded-md border border-slate-300 bg-surface px-3 text-base text-slate-900 shadow-xs transition-[border-color,box-shadow] duration-150 ease-out-quart placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-[3px] focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 sm:h-9 sm:text-sm;
   }
   .input-compact {
     @apply h-9 text-sm;
@@ -85,12 +236,15 @@
     background-position: right 0.625rem center;
     background-size: 1rem;
   }
+  .dark .select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888d99' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
   .checkbox {
     @apply h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2;
   }
 
   .card {
-    @apply rounded-lg border border-slate-200 bg-white shadow-card;
+    @apply rounded-lg border border-slate-200 bg-surface shadow-card;
   }
 
   .badge {

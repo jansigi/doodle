@@ -9,6 +9,7 @@ import {
   ChevronUp,
   ChevronsUpDown,
   Download,
+  Guitar,
   Link as LinkIcon,
   LoaderCircle,
   Lock,
@@ -36,6 +37,7 @@ import {
 import type { PersonPlanStats } from "@/lib/stats";
 import { collectPlanStats, median } from "@/lib/stats";
 import type { PlanChange } from "@/lib/plan-diff";
+import { normalizePlan } from "@/lib/migrate";
 import { collectPlanChanges } from "@/lib/plan-diff";
 import { downloadAvailabilityCsv } from "@/lib/csv";
 import { downloadAvailabilityExcel } from "@/lib/excel";
@@ -51,6 +53,7 @@ import {
   tabId,
 } from "../../../ui";
 import { DateAdder, DateList } from "../../../date-editor";
+import { LineupEditorDialog } from "../../../lineup-editor";
 
 interface AdminParticipant {
   name: string;
@@ -117,6 +120,7 @@ export default function AdminPage() {
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [editingDates, setEditingDates] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [editingLineup, setEditingLineup] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<{ plan: Plan } | null>(
     null
@@ -227,6 +231,19 @@ export default function AdminPage() {
     keepPlanEdits(editedPlan, result);
   }
 
+  // Unsaved edits in the plan survive a new lineup as well: columns of
+  // removed roles drop out, new roles start empty.
+  async function handleSaveLineup(config: LineupConfig) {
+    const editedPlan = plan;
+    const result = await callAdmin("updateConfig", undefined, { config });
+    if (!result) return;
+    setEditingLineup(false);
+    // The undo of a regeneration would bring back a plan of the old lineup.
+    setUndoSnapshot(null);
+    if (editedPlan && result.doodle.plan)
+      setPlan(normalizePlan(editedPlan, result.doodle.config));
+  }
+
   async function handleSaveTitle(title: string) {
     const editedPlan = plan;
     const result = await callAdmin("updateTitle", undefined, { title });
@@ -243,7 +260,7 @@ export default function AdminPage() {
   if (!loggedIn) {
     return (
       <div className="mx-auto max-w-sm animate-rise-in sm:pt-8">
-        <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-slate-600 shadow-card ring-1 ring-slate-200">
+        <span className="grid h-11 w-11 place-items-center rounded-full bg-surface text-slate-600 shadow-card ring-1 ring-slate-200">
           <Lock className="h-5 w-5" aria-hidden />
         </span>
         <h1 className="mt-5 text-2xl font-semibold tracking-tight">
@@ -324,64 +341,68 @@ export default function AdminPage() {
     // flow, so they get no gap - `space-y-*` would give them a top margin and
     // shift the whole backdrop down.
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
-        <div className="min-w-0">
-          <div className="flex items-start gap-1">
-            <h1 className="min-w-0 break-words text-2xl font-semibold tracking-tight">
-              {doodle.title}
-            </h1>
-            <button
-              type="button"
-              onClick={() => {
-                setError(null);
-                setEditingTitle(true);
-              }}
-              disabled={busy}
-              aria-label="Titel ändern"
-              title="Titel ändern"
-              className="btn btn-ghost btn-icon shrink-0 text-slate-400"
-            >
-              <Pencil aria-hidden />
-            </button>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-600">
-            {doodle.status === "open" ? (
-              <span className="badge badge-green">
-                <span className="h-1.5 w-1.5 rounded-full bg-green-600" aria-hidden />
-                Offen
-              </span>
-            ) : (
-              <span className="badge badge-neutral">
-                <Lock className="h-3 w-3" aria-hidden />
-                Geschlossen
-              </span>
-            )}
-            <span className="flex items-center gap-1.5">
-              <Users className="h-4 w-4 text-slate-500" aria-hidden />
-              {plural(participants.length, "Person", "Personen")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <CalendarDays className="h-4 w-4 text-slate-500" aria-hidden />
-              {plural(doodle.dates.length, "Termin", "Termine")}
-              <span className="text-slate-400" aria-hidden>
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setError(null);
-                  setEditingDates(true);
-                }}
-                disabled={busy}
-                aria-label="Termine bearbeiten"
-                className="link disabled:pointer-events-none disabled:opacity-50"
-              >
-                Bearbeiten
-              </button>
-            </span>
-          </div>
+      {/* The actions share the title's row and the facts get the full width
+          below, so the layout stays the same whether two or four buttons
+          are shown. On phones: title, facts, then the actions. */}
+      <div className="grid gap-x-6 gap-y-3 [grid-template-areas:'title'_'facts'_'actions'] sm:grid-cols-[minmax(0,1fr)_auto] sm:[grid-template-areas:'title_actions'_'facts_facts']">
+        <div className="flex min-w-0 items-start gap-1 [grid-area:title]">
+          {/* Line height of a button, so a one-line title sits level with
+              the actions. */}
+          <h1 className="min-w-0 break-words text-2xl font-semibold leading-9 tracking-tight">
+            {doodle.title}
+          </h1>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setEditingTitle(true);
+            }}
+            disabled={busy}
+            aria-label="Titel ändern"
+            title="Titel ändern"
+            className="btn btn-ghost btn-icon mt-0.5 shrink-0 text-slate-400"
+          >
+            <Pencil aria-hidden />
+          </button>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-600 [grid-area:facts]">
+          {doodle.status === "open" ? (
+            <span className="badge badge-green">
+              <span className="h-1.5 w-1.5 rounded-full bg-green-600" aria-hidden />
+              Offen
+            </span>
+          ) : (
+            <span className="badge badge-neutral">
+              <Lock className="h-3 w-3" aria-hidden />
+              Geschlossen
+            </span>
+          )}
+          <span className="flex items-center gap-1.5">
+            <Users className="h-4 w-4 text-slate-500" aria-hidden />
+            {plural(participants.length, "Person", "Personen")}
+          </span>
+          <EditableFact
+            icon={<CalendarDays aria-hidden />}
+            label={plural(doodle.dates.length, "Termin", "Termine")}
+            action="Termine bearbeiten"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setEditingDates(true);
+            }}
+          />
+          <EditableFact
+            icon={<Guitar aria-hidden />}
+            label={plural(doodle.config.roles.length, "Rolle", "Rollen")}
+            action="Besetzung bearbeiten"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setEditingLineup(true);
+            }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 [grid-area:actions] sm:justify-end">
           <CopyLinkButton url={bandUrl} />
           {doodle.status === "open" ? (
             <button
@@ -593,6 +614,42 @@ export default function AdminPage() {
         />
       )}
 
+      {editingLineup && (
+        <LineupEditorDialog
+          initial={doodle.config}
+          applyLabel="Speichern"
+          busy={busyAction === "updateConfig"}
+          error={error}
+          notes={(removedRoles) => {
+            const affected = removedRoles
+              .map((role) => ({
+                role,
+                chosenBy: participants.filter((participant) =>
+                  participant.roles.includes(role.id)
+                ).length,
+                planned: Object.values(plan ?? {}).some(
+                  (assignment) => (assignment.slots[role.id] ?? []).length > 0
+                ),
+              }))
+              .filter(({ chosenBy, planned }) => chosenBy > 0 || planned);
+            if (affected.length === 0) return null;
+            return affected.map(({ role, chosenBy, planned }) => (
+              <p key={role.id}>
+                «{role.label}» wird entfernt.
+                {chosenBy > 0 &&
+                  ` ${plural(chosenBy, "Person hat", "Personen haben")} die Rolle gewählt, diese Angabe fällt weg.`}
+                {planned && " Im Plan verschwindet die Spalte samt Einteilung."}
+              </p>
+            ));
+          }}
+          onCancel={() => {
+            setEditingLineup(false);
+            setError(null);
+          }}
+          onApply={handleSaveLineup}
+        />
+      )}
+
       {editingTitle && (
         <TitleEditorDialog
           savedTitle={doodle.title}
@@ -621,6 +678,41 @@ export default function AdminPage() {
         />
       )}
     </div>
+  );
+}
+
+// A fact in the header that opens its editor: the whole fact is the button,
+// and the small pencil marks it as editable, like the one next to the title.
+function EditableFact({
+  icon,
+  label,
+  action,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  // What clicking does, for the tooltip.
+  action: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={action}
+      aria-label={`${label} bearbeiten`}
+      className="group -mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors duration-150 ease-out-quart hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 disabled:pointer-events-none disabled:opacity-50"
+    >
+      <span className="flex text-slate-500 [&_svg]:h-4 [&_svg]:w-4">{icon}</span>
+      {label}
+      <Pencil
+        className="h-3 w-3 text-slate-400 transition-colors group-hover:text-slate-600"
+        aria-hidden
+      />
+    </button>
   );
 }
 
@@ -926,14 +1018,16 @@ function UndoToast({
       role="status"
       className="fixed bottom-6 left-1/2 z-toast w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2"
     >
-      <div className="relative animate-rise-in overflow-hidden rounded-lg bg-slate-900 text-sm text-white shadow-dialog">
+      {/* Dark in both themes. On the dark page it is lifted one step above
+          the surfaces, since slate-900 is a text color there. */}
+      <div className="relative animate-rise-in overflow-hidden rounded-lg bg-slate-900 text-sm text-white shadow-dialog dark:bg-raised">
         <div className="flex items-center gap-3 py-2.5 pl-4 pr-2.5">
-          <Check className="h-4 w-4 shrink-0 text-green-400" aria-hidden />
+          <Check className="h-4 w-4 shrink-0 text-green-400 dark:text-green-700" aria-hidden />
           <span className="flex-1">Plan wurde neu generiert.</span>
           <button
             type="button"
             onClick={onUndo}
-            className="btn btn-sm bg-white/10 text-white hover:bg-white/20 focus-visible:ring-offset-slate-900"
+            className="btn btn-sm bg-white/10 text-white hover:bg-white/20 focus-visible:ring-offset-slate-900 dark:focus-visible:ring-offset-raised"
           >
             Rückgängig
             <span className="tabular-nums text-white/60">{secondsLeft}s</span>
@@ -1177,7 +1271,7 @@ function PlanRow({
   const dateObject = new Date(date + "T00:00:00");
   return (
     <tr className="group align-top">
-      <td className="sticky left-0 z-sticky whitespace-nowrap border-b border-slate-100 bg-white px-4 py-2.5 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+      <td className="sticky left-0 z-sticky whitespace-nowrap border-b border-slate-100 bg-surface px-4 py-2.5 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
         <span className="block text-xs text-slate-500">
           {dateObject.toLocaleDateString("de-CH", { weekday: "long" })}
         </span>
@@ -1482,7 +1576,7 @@ const SELECT_STATUS_STYLES: Record<
 > = {
   yes: {
     dot: "bg-green-500",
-    control: "border-slate-200 bg-white text-slate-900 hover:border-slate-300",
+    control: "border-slate-200 bg-surface text-slate-900 hover:border-slate-300",
   },
   maybe: {
     dot: "bg-amber-500",
@@ -1525,7 +1619,7 @@ function StatusSelect({
     : accent
       ? "border-indigo-200 bg-indigo-50/70 text-indigo-950 hover:border-indigo-300"
       : status === null
-        ? "border-slate-200 bg-white text-slate-900 hover:border-slate-300"
+        ? "border-slate-200 bg-surface text-slate-900 hover:border-slate-300"
         : SELECT_STATUS_STYLES[status].control;
   return (
     <div className="relative">
@@ -1666,7 +1760,7 @@ function DownloadMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-dropdown mt-1.5 w-44 origin-top-right animate-pop-in rounded-lg bg-white p-1 shadow-popover"
+          className="absolute right-0 z-dropdown mt-1.5 w-44 origin-top-right animate-pop-in rounded-lg bg-surface p-1 shadow-popover"
         >
           {options.map((option) => (
             <button
@@ -1809,7 +1903,7 @@ function AvailabilityMatrix({
           <tbody>
             {participants.map((participant) => (
               <tr key={participant.name} className="group">
-                <td className="sticky left-0 z-sticky border-b border-slate-100 bg-white py-2 pl-4 pr-3 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+                <td className="sticky left-0 z-sticky border-b border-slate-100 bg-surface py-2 pl-4 pr-3 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="whitespace-nowrap font-medium text-slate-900">
                       {participant.name}

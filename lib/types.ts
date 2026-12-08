@@ -18,6 +18,10 @@ export interface RoleConfig {
   max: number;
   // Whoever holds this slot may take the MD role.
   canMd: boolean;
+  // Only given to someone who holds a role it combines with on the same
+  // date, never on its own: e.g. the acoustic guitar of a singer who only
+  // plays it to their own singing.
+  onlyCombined: boolean;
 }
 
 export interface LineupConfig {
