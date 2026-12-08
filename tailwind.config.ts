@@ -80,6 +80,16 @@ const config: Config = {
           from: { opacity: "0", transform: "translateY(8px)" },
           to: { opacity: "1", transform: "none" },
         },
+        // Switching dates on the phone: the new date slides in from the
+        // side it comes from.
+        "enter-from-right": {
+          from: { opacity: "0", transform: "translateX(12px)" },
+          to: { opacity: "1", transform: "none" },
+        },
+        "enter-from-left": {
+          from: { opacity: "0", transform: "translateX(-12px)" },
+          to: { opacity: "1", transform: "none" },
+        },
         countdown: {
           from: { transform: "scaleX(1)" },
           to: { transform: "scaleX(0)" },
@@ -90,6 +100,8 @@ const config: Config = {
         "dialog-in": `dialog-in 220ms ${easeOut}`,
         "pop-in": `pop-in 140ms ${easeOut}`,
         "rise-in": `rise-in 240ms ${easeOut}`,
+        "enter-from-right": `enter-from-right 200ms ${easeOut}`,
+        "enter-from-left": `enter-from-left 200ms ${easeOut}`,
         // The undo window of the regenerate toast.
         countdown: "countdown 10s linear forwards",
       },

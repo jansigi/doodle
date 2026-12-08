@@ -18,24 +18,21 @@ import {
   Trash2,
   TriangleAlert,
   Users,
-  X,
 } from "lucide-react";
 import type {
-  Availability,
   DateAssignment,
   LineupConfig,
   Plan,
-  RoleConfig,
   RoleId,
 } from "@/lib/types";
 import {
   formatDateGerman,
   mdEnabled,
   roleLabel,
-  rolesCombinable,
 } from "@/lib/roles";
 import type { PersonPlanStats } from "@/lib/stats";
 import { collectPlanStats, median } from "@/lib/stats";
+import { collectPlanWarnings } from "@/lib/planner";
 import type { PlanChange } from "@/lib/plan-diff";
 import { normalizePlan } from "@/lib/migrate";
 import { collectPlanChanges } from "@/lib/plan-diff";
@@ -54,14 +51,13 @@ import {
 } from "../../../ui";
 import { DateAdder, DateList } from "../../../date-editor";
 import { LineupEditorDialog } from "../../../lineup-editor";
-
-interface AdminParticipant {
-  name: string;
-  roles: RoleId[];
-  can_md: boolean;
-  max_per_month: number | null;
-  availability: Record<string, Availability>;
-}
+import type { AdminParticipant } from "./plan-controls";
+import { AvailabilityMark, MdSelect, RoleSlotSelects } from "./plan-controls";
+import {
+  AvailabilityViews,
+  PlanDateView,
+  defaultFocusDate,
+} from "./date-views";
 
 interface AdminDoodle {
   id: string;
@@ -77,21 +73,6 @@ interface AdminResponse {
   doodle: AdminDoodle;
   participants: AdminParticipant[];
 }
-
-// Sentinel option value that opens a free-text prompt (guests etc.).
-const CUSTOM_NAME_OPTION = "__custom__";
-
-const AVAILABILITY_SYMBOLS: Record<Availability, string> = {
-  yes: "✓",
-  maybe: "?",
-  no: "✗",
-};
-
-const AVAILABILITY_LABELS: Record<Availability, string> = {
-  yes: "Ja",
-  maybe: "Vielleicht",
-  no: "Nein",
-};
 
 type AdminTab = "plan" | "stats" | "availability";
 
@@ -126,6 +107,9 @@ export default function AdminPage() {
     null
   );
   const [undoSecondsLeft, setUndoSecondsLeft] = useState(0);
+  // The date shown in the phone views, shared by the plan and the
+  // availability so switching tabs keeps it. null until one is picked.
+  const [focusDate, setFocusDate] = useState<string | null>(null);
   const busy = busyAction !== null;
 
   useEffect(() => {
@@ -335,12 +319,18 @@ export default function AdminPage() {
   );
   const bandUrl =
     typeof window !== "undefined" ? `${window.location.origin}/d/${id}` : "";
+  const shownDate =
+    focusDate && doodle.dates.includes(focusDate)
+      ? focusDate
+      : defaultFocusDate(doodle.dates);
 
   return (
     // Flex column instead of space-y: the fixed overlays below are out of
     // flow, so they get no gap - `space-y-*` would give them a top margin and
     // shift the whole backdrop down.
-    <div className="flex flex-col gap-6">
+    <div
+      className={`flex flex-col gap-6 ${planChanges.length > 0 ? "max-md:pb-24" : ""}`}
+    >
       {/* The actions share the title's row and the facts get the full width
           below, so the layout stays the same whether two or four buttons
           are shown. On phones: title, facts, then the actions. */}
@@ -402,7 +392,8 @@ export default function AdminPage() {
             }}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2 [grid-area:actions] sm:justify-end">
+        {/* On phones the buttons share each row, so they line up. */}
+        <div className="flex flex-wrap items-center gap-2 [grid-area:actions] max-sm:[&>*]:flex-auto sm:justify-end">
           <CopyLinkButton url={bandUrl} />
           {doodle.status === "open" ? (
             <button
@@ -453,7 +444,7 @@ export default function AdminPage() {
               type="button"
               onClick={() => setShowSaveConfirm(true)}
               disabled={busy}
-              className="btn btn-success animate-pop-in"
+              className="btn btn-success hidden animate-pop-in md:inline-flex"
             >
               {busyAction === "updatePlan" ? (
                 <LoaderCircle className="animate-spin" aria-hidden />
@@ -503,16 +494,23 @@ export default function AdminPage() {
           role="tabpanel"
           id={panelId("admin", "plan")}
           aria-labelledby={tabId("admin", "plan")}
-          className="space-y-6"
+          // Gap instead of space-y: the hints are hidden on phones and must
+          // not leave their spacing behind.
+          className="flex flex-col gap-6"
         >
           {doodle.warnings && doodle.warnings.length > 0 && (
-            <WarningsAccordion warnings={doodle.warnings} />
+            // Phones show the hints at each date instead.
+            <div className="hidden md:block">
+              <WarningsAccordion warnings={doodle.warnings} />
+            </div>
           )}
           <PlanEditor
             dates={doodle.dates}
             config={doodle.config}
             plan={plan}
             participants={participants}
+            focusDate={shownDate}
+            onFocusDate={setFocusDate}
             onDownloadPdf={() =>
               downloadPlanPdf(doodle.title, plan, doodle.config)
             }
@@ -539,6 +537,9 @@ export default function AdminPage() {
           aria-labelledby={tabId("admin", "availability")}
         >
           <AvailabilityMatrix
+            plan={plan}
+            focusDate={shownDate}
+            onFocusDate={setFocusDate}
             title={doodle.title}
             doodleId={doodle.id}
             bandUrl={bandUrl}
@@ -676,6 +677,36 @@ export default function AdminPage() {
           secondsLeft={undoSecondsLeft}
           onUndo={handleUndoRegenerate}
         />
+      )}
+
+      {/* On phones the save button of the header is far away from the date
+          being edited, so unsaved changes get a bar at the bottom edge. */}
+      {planChanges.length > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-bar animate-rise-in border-t border-slate-200 bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:hidden">
+          <div className="flex items-center gap-4">
+            <p className="min-w-0 flex-1 text-sm tabular-nums text-slate-600">
+              <span className="font-medium text-slate-900">
+                {planChanges.length}
+              </span>{" "}
+              {planChanges.length === 1
+                ? "ungespeicherte Änderung"
+                : "ungespeicherte Änderungen"}
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowSaveConfirm(true)}
+              disabled={busy}
+              className="btn btn-success btn-lg"
+            >
+              {busyAction === "updatePlan" ? (
+                <LoaderCircle className="animate-spin" aria-hidden />
+              ) : (
+                <Check aria-hidden />
+              )}
+              Speichern
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1090,6 +1121,8 @@ function PlanEditor({
   config,
   plan,
   participants,
+  focusDate,
+  onFocusDate,
   onDownloadPdf,
   onChange,
 }: {
@@ -1097,6 +1130,8 @@ function PlanEditor({
   config: LineupConfig;
   plan: Plan;
   participants: AdminParticipant[];
+  focusDate: string | null;
+  onFocusDate: (date: string) => void;
   onDownloadPdf: () => void;
   onChange: (date: string, updated: DateAssignment) => void;
 }) {
@@ -1105,7 +1140,8 @@ function PlanEditor({
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-slate-600">
+        {/* Phones show a save bar as soon as something changed. */}
+        <p className="hidden text-sm text-slate-600 md:block">
           Änderungen werden erst mit «Speichern» übernommen.
         </p>
         <button
@@ -1117,9 +1153,24 @@ function PlanEditor({
           PDF herunterladen
         </button>
       </div>
+      {/* Phones show one date at a time instead of the table. */}
+      {focusDate && (
+        <div className="md:hidden">
+          <PlanDateView
+            dates={dates}
+            config={config}
+            plan={plan}
+            participants={participants}
+            warnings={collectPlanWarnings(dates, participants, plan, config)}
+            selected={focusDate}
+            onSelect={onFocusDate}
+            onChange={onChange}
+          />
+        </div>
+      )}
       {/* Full-bleed: the plan table uses the entire viewport width so all
           role columns stay visible. */}
-      <div className="relative left-1/2 w-screen -translate-x-1/2 px-4 sm:px-6">
+      <div className="relative left-1/2 hidden w-screen -translate-x-1/2 px-4 sm:px-6 md:block">
         <div className="card scroll-x">
           <table
             className="w-full border-separate border-spacing-0 text-sm"
@@ -1200,74 +1251,6 @@ function PlanRow({
   participants: AdminParticipant[];
   onChange: (updated: DateAssignment) => void;
 }) {
-  const slots = config.roles.flatMap((role) =>
-    (assignment.slots[role.id] ?? []).map((name, index) => ({
-      role,
-      index,
-      name,
-    }))
-  );
-
-  function holdsMdSlot(updated: DateAssignment, name: string): boolean {
-    return config.roles.some(
-      (role) => role.canMd && (updated.slots[role.id] ?? []).includes(name)
-    );
-  }
-
-  // Only people on an MD-eligible slot can be MD.
-  const mdCandidates = participants.filter(
-    (participant) =>
-      participant.can_md && holdsMdSlot(assignment, participant.name)
-  );
-
-  function roleSelects(role: RoleConfig) {
-    const values = assignment.slots[role.id] ?? [];
-    const slotCount = Math.max(role.max, values.length);
-    return (
-      <div className="space-y-1">
-        {Array.from({ length: slotCount }).map((_, index) => (
-          <PersonSelect
-            key={index}
-            date={date}
-            role={role.id}
-            value={values[index] ?? null}
-            participants={participants}
-            // Everyone holding another slot that date is blocked, unless that
-            // slot is configured as combinable with this one.
-            excluded={slots
-              .filter(
-                (slot) => !(slot.role.id === role.id && slot.index === index)
-              )
-              .filter((slot) => !rolesCombinable(config, slot.role, role))
-              .map((slot) => slot.name)}
-            onSelect={(name) => {
-              const updatedValues = [...values];
-              if (name === null) updatedValues.splice(index, 1);
-              else updatedValues[index] = name;
-              const updated: DateAssignment = {
-                ...assignment,
-                slots: {
-                  ...assignment.slots,
-                  [role.id]: updatedValues.filter(Boolean),
-                },
-              };
-              // The MD keeps the role as long as they still hold another
-              // MD-eligible slot (e.g. they only stopped singing).
-              if (
-                assignment.md !== null &&
-                values[index] === assignment.md &&
-                name !== assignment.md &&
-                !holdsMdSlot(updated, assignment.md)
-              )
-                updated.md = null;
-              onChange(updated);
-            }}
-          />
-        ))}
-      </div>
-    );
-  }
-
   const dateObject = new Date(date + "T00:00:00");
   return (
     <tr className="group align-top">
@@ -1288,39 +1271,25 @@ function PlanRow({
           key={role.id}
           className="border-b border-slate-100 px-1.5 py-2 transition-colors group-last:border-b-0 group-hover:bg-slate-50"
         >
-          {roleSelects(role)}
+          <RoleSlotSelects
+            date={date}
+            role={role}
+            config={config}
+            assignment={assignment}
+            participants={participants}
+            onChange={onChange}
+          />
         </td>
       ))}
       {showMd && (
         <td className="border-b border-slate-100 px-1.5 py-2 pr-4 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
-          <StatusSelect
-            label={`MD am ${formatDateGerman(date)}`}
-            value={assignment.md ?? ""}
-            status={null}
-            accent
-            onChange={(selected) => {
-              if (selected === CUSTOM_NAME_OPTION) {
-                const entered = window.prompt("Name eingeben:")?.trim();
-                if (entered) onChange({ ...assignment, md: entered });
-                return;
-              }
-              onChange({ ...assignment, md: selected || null });
-            }}
-          >
-            <option value="">offen</option>
-            {assignment.md !== null &&
-              !mdCandidates.some(
-                (candidate) => candidate.name === assignment.md
-              ) && (
-                <option value={assignment.md}>{assignment.md} (Gast)</option>
-              )}
-            {mdCandidates.map((candidate) => (
-              <option key={candidate.name} value={candidate.name}>
-                {candidate.name}
-              </option>
-            ))}
-            <option value={CUSTOM_NAME_OPTION}>✎ Anderer Name…</option>
-          </StatusSelect>
+          <MdSelect
+            date={date}
+            config={config}
+            assignment={assignment}
+            participants={participants}
+            onChange={onChange}
+          />
         </td>
       )}
     </tr>
@@ -1453,7 +1422,77 @@ function PlanStatistics({
         </span>{" "}
         pro Person
       </p>
-      <div className="card scroll-x">
+      {/* Phones: one row per person with the roles as text, sorted with a
+          select instead of the column headers. */}
+      <div className="space-y-3 md:hidden">
+        <label className="flex items-center justify-between gap-3 text-sm text-slate-600">
+          Sortieren nach
+          <select
+            className="select w-auto min-w-[10rem]"
+            value={sort.column}
+            onChange={(event) => {
+              const column = event.target.value as StatsColumn;
+              setSort({ column, ascending: column === "name" });
+            }}
+          >
+            <option value="name">Name</option>
+            <option value="dateCount">Einsätze</option>
+            {config.roles.map((role) => (
+              <option key={role.id} value={`role:${role.id}`}>
+                {role.label}
+              </option>
+            ))}
+            {showMd && <option value="mdCount">MD</option>}
+          </select>
+        </label>
+        <ul className="card divide-y divide-slate-100">
+          {sortedStats.map((person) => {
+            const breakdown = [
+              ...config.roles
+                .filter((role) => (person.roleCounts[role.id] ?? 0) > 0)
+                .map((role) => `${role.label} ${person.roleCounts[role.id]}`),
+              ...(showMd && person.mdCount > 0 ? [`MD ${person.mdCount}`] : []),
+            ];
+            return (
+              <li key={person.name} className="px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <p className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">
+                    {person.name}
+                    {person.isGuest && (
+                      <span className="badge badge-neutral ml-1.5">Gast</span>
+                    )}
+                  </p>
+                  <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-slate-100">
+                    <span
+                      className="block h-full rounded-full bg-indigo-500 transition-[width] duration-300 ease-out-quart"
+                      style={{
+                        width: `${
+                          maxDateCount === 0
+                            ? 0
+                            : (person.dateCount / maxDateCount) * 100
+                        }%`,
+                      }}
+                    />
+                  </span>
+                  <span
+                    className={`w-6 shrink-0 text-right text-sm font-semibold tabular-nums ${
+                      person.dateCount === 0 ? "text-slate-400" : "text-slate-900"
+                    }`}
+                  >
+                    {person.dateCount}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {breakdown.length > 0
+                    ? breakdown.join(" · ")
+                    : "Nicht eingeteilt"}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <div className="card scroll-x hidden md:block">
         <table className="w-full border-separate border-spacing-0 text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500">
@@ -1567,143 +1606,6 @@ function StatCountCell({ count }: { count: number }) {
   );
 }
 
-// Quiet by default: an available person reads as a plain pill with a green
-// dot, only "vielleicht" and "nicht verfügbar" tint the control, so the
-// cells that need a second look stand out in a full plan.
-const SELECT_STATUS_STYLES: Record<
-  Availability,
-  { dot: string; control: string }
-> = {
-  yes: {
-    dot: "bg-green-500",
-    control: "border-slate-200 bg-surface text-slate-900 hover:border-slate-300",
-  },
-  maybe: {
-    dot: "bg-amber-500",
-    control: "border-amber-300 bg-amber-50 text-amber-950 hover:border-amber-400",
-  },
-  no: {
-    dot: "bg-red-500",
-    control: "border-red-300 bg-red-50 text-red-950 hover:border-red-400",
-  },
-};
-
-function StatusSelect({
-  label,
-  value,
-  status,
-  accent = false,
-  children,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  status: Availability | null;
-  // The MD column: a role tag rather than an availability.
-  accent?: boolean;
-  children: React.ReactNode;
-  onChange: (value: string) => void;
-}) {
-  const assigned = value !== "";
-  // status === null with a value means a free-text entry (guest) without
-  // availability data - shown neutrally instead of red.
-  const dotClass = !assigned
-    ? "border border-dashed border-slate-400 bg-transparent"
-    : accent
-      ? "bg-indigo-500"
-      : status === null
-        ? "bg-slate-400"
-        : SELECT_STATUS_STYLES[status].dot;
-  const controlClass = !assigned
-    ? "border-dashed border-slate-300 bg-transparent text-slate-500 hover:border-slate-400 hover:text-slate-700"
-    : accent
-      ? "border-indigo-200 bg-indigo-50/70 text-indigo-950 hover:border-indigo-300"
-      : status === null
-        ? "border-slate-200 bg-surface text-slate-900 hover:border-slate-300"
-        : SELECT_STATUS_STYLES[status].control;
-  return (
-    <div className="relative">
-      <span
-        className={`pointer-events-none absolute left-2.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full ${dotClass}`}
-      />
-      <select
-        aria-label={label}
-        className={`h-8 w-full cursor-pointer appearance-none truncate rounded-md border pl-6 pr-6 text-[13px] font-medium shadow-xs transition-[border-color,background-color,color] duration-150 ease-out-quart focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${controlClass}`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {children}
-      </select>
-      <ChevronDown
-        className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-        aria-hidden
-      />
-    </div>
-  );
-}
-
-function PersonSelect({
-  date,
-  role,
-  value,
-  participants,
-  excluded,
-  onSelect,
-}: {
-  date: string;
-  role: RoleId;
-  value: string | null;
-  participants: AdminParticipant[];
-  excluded: string[];
-  onSelect: (name: string | null) => void;
-}) {
-  const options = participants.filter(
-    (participant) =>
-      participant.roles.includes(role) && !excluded.includes(participant.name)
-  );
-  // A value that is no participant is a free-text entry (e.g. a guest).
-  const isCustomValue =
-    value !== null &&
-    !participants.some((participant) => participant.name === value);
-  const currentAvailability =
-    value !== null && !isCustomValue
-      ? participants.find((participant) => participant.name === value)
-          ?.availability[date] ?? "no"
-      : null;
-
-  return (
-    <StatusSelect
-      label={`${formatDateGerman(date)}: ${value ?? "offen"}`}
-      value={value ?? ""}
-      status={currentAvailability}
-      onChange={(selected) => {
-        if (selected === CUSTOM_NAME_OPTION) {
-          const entered = window.prompt("Name eingeben:")?.trim();
-          if (entered) onSelect(entered);
-          return;
-        }
-        onSelect(selected || null);
-      }}
-    >
-      <option value="">offen</option>
-      {isCustomValue && <option value={value}>{value} (Gast)</option>}
-      {options.map((participant) => {
-        const availability = participant.availability[date] ?? "no";
-        // The selected name shows its status as the dot, so the symbol is
-        // left out there and the name keeps the full width.
-        return (
-          <option key={participant.name} value={participant.name}>
-            {participant.name === value
-              ? participant.name
-              : `${participant.name} ${AVAILABILITY_SYMBOLS[availability]}`}
-          </option>
-        );
-      })}
-      <option value={CUSTOM_NAME_OPTION}>✎ Anderer Name…</option>
-    </StatusSelect>
-  );
-}
-
 // Export picker for the availability table: Excel by default, CSV for
 // whoever needs the raw data.
 function DownloadMenu({
@@ -1783,39 +1685,10 @@ function DownloadMenu({
   );
 }
 
-function AvailabilityMark({ value }: { value: Availability | undefined }) {
-  if (!value)
-    return (
-      <>
-        <span className="text-slate-300" aria-hidden>
-          ·
-        </span>
-        <span className="sr-only">keine Antwort</span>
-      </>
-    );
-  const styles: Record<Availability, string> = {
-    yes: "bg-green-50 text-green-700 ring-green-600/20",
-    maybe: "bg-amber-50 text-amber-800 ring-amber-600/25",
-    no: "bg-red-50 text-red-700 ring-red-600/20",
-  };
-  return (
-    <span
-      className={`inline-grid h-6 w-6 place-items-center rounded-md text-xs font-semibold ring-1 ring-inset ${styles[value]}`}
-      title={AVAILABILITY_LABELS[value]}
-    >
-      {value === "yes" ? (
-        <Check className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden />
-      ) : value === "no" ? (
-        <X className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden />
-      ) : (
-        <span aria-hidden>?</span>
-      )}
-      <span className="sr-only">{AVAILABILITY_LABELS[value]}</span>
-    </span>
-  );
-}
-
 function AvailabilityMatrix({
+  plan,
+  focusDate,
+  onFocusDate,
   title,
   doodleId,
   bandUrl,
@@ -1826,6 +1699,9 @@ function AvailabilityMatrix({
   busy,
   onDelete,
 }: {
+  plan: Plan | null;
+  focusDate: string | null;
+  onFocusDate: (date: string) => void;
   title: string;
   doodleId: string;
   bandUrl: string;
@@ -1869,7 +1745,25 @@ function AvailabilityMatrix({
         </p>
         <DownloadMenu busy={exporting} onSelect={handleDownload} />
       </div>
-      <div className="card scroll-x">
+      {/* Phones get a view per date and a list of people instead of the
+          matrix. */}
+      {focusDate && (
+        <div className="md:hidden">
+          <AvailabilityViews
+            doodleId={doodleId}
+            status={status}
+            dates={dates}
+            config={config}
+            plan={plan}
+            participants={participants}
+            busy={busy}
+            selected={focusDate}
+            onSelect={onFocusDate}
+            onDelete={onDelete}
+          />
+        </div>
+      )}
+      <div className="card scroll-x hidden md:block">
         <table className="w-full border-separate border-spacing-0 text-sm">
           <thead>
             <tr className="text-left text-xs font-medium text-slate-500">
