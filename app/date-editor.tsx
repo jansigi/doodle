@@ -169,7 +169,7 @@ export function DateList({
 
 const CHIP_STYLES: Record<DateState, { chip: string; button: string }> = {
   kept: {
-    chip: "border-slate-200 bg-white text-slate-800 shadow-xs",
+    chip: "border-slate-200 bg-surface text-slate-800 shadow-xs",
     button: "hover:bg-slate-100",
   },
   added: {

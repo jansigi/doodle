@@ -243,7 +243,7 @@ export default function AdminPage() {
   if (!loggedIn) {
     return (
       <div className="mx-auto max-w-sm animate-rise-in sm:pt-8">
-        <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-slate-600 shadow-card ring-1 ring-slate-200">
+        <span className="grid h-11 w-11 place-items-center rounded-full bg-surface text-slate-600 shadow-card ring-1 ring-slate-200">
           <Lock className="h-5 w-5" aria-hidden />
         </span>
         <h1 className="mt-5 text-2xl font-semibold tracking-tight">
@@ -926,14 +926,16 @@ function UndoToast({
       role="status"
       className="fixed bottom-6 left-1/2 z-toast w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2"
     >
-      <div className="relative animate-rise-in overflow-hidden rounded-lg bg-slate-900 text-sm text-white shadow-dialog">
+      {/* Dark in both themes. On the dark page it is lifted one step above
+          the surfaces, since slate-900 is a text color there. */}
+      <div className="relative animate-rise-in overflow-hidden rounded-lg bg-slate-900 text-sm text-white shadow-dialog dark:bg-raised">
         <div className="flex items-center gap-3 py-2.5 pl-4 pr-2.5">
-          <Check className="h-4 w-4 shrink-0 text-green-400" aria-hidden />
+          <Check className="h-4 w-4 shrink-0 text-green-400 dark:text-green-700" aria-hidden />
           <span className="flex-1">Plan wurde neu generiert.</span>
           <button
             type="button"
             onClick={onUndo}
-            className="btn btn-sm bg-white/10 text-white hover:bg-white/20 focus-visible:ring-offset-slate-900"
+            className="btn btn-sm bg-white/10 text-white hover:bg-white/20 focus-visible:ring-offset-slate-900 dark:focus-visible:ring-offset-raised"
           >
             Rückgängig
             <span className="tabular-nums text-white/60">{secondsLeft}s</span>
@@ -1177,7 +1179,7 @@ function PlanRow({
   const dateObject = new Date(date + "T00:00:00");
   return (
     <tr className="group align-top">
-      <td className="sticky left-0 z-sticky whitespace-nowrap border-b border-slate-100 bg-white px-4 py-2.5 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+      <td className="sticky left-0 z-sticky whitespace-nowrap border-b border-slate-100 bg-surface px-4 py-2.5 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
         <span className="block text-xs text-slate-500">
           {dateObject.toLocaleDateString("de-CH", { weekday: "long" })}
         </span>
@@ -1482,7 +1484,7 @@ const SELECT_STATUS_STYLES: Record<
 > = {
   yes: {
     dot: "bg-green-500",
-    control: "border-slate-200 bg-white text-slate-900 hover:border-slate-300",
+    control: "border-slate-200 bg-surface text-slate-900 hover:border-slate-300",
   },
   maybe: {
     dot: "bg-amber-500",
@@ -1525,7 +1527,7 @@ function StatusSelect({
     : accent
       ? "border-indigo-200 bg-indigo-50/70 text-indigo-950 hover:border-indigo-300"
       : status === null
-        ? "border-slate-200 bg-white text-slate-900 hover:border-slate-300"
+        ? "border-slate-200 bg-surface text-slate-900 hover:border-slate-300"
         : SELECT_STATUS_STYLES[status].control;
   return (
     <div className="relative">
@@ -1666,7 +1668,7 @@ function DownloadMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-dropdown mt-1.5 w-44 origin-top-right animate-pop-in rounded-lg bg-white p-1 shadow-popover"
+          className="absolute right-0 z-dropdown mt-1.5 w-44 origin-top-right animate-pop-in rounded-lg bg-surface p-1 shadow-popover"
         >
           {options.map((option) => (
             <button
@@ -1809,7 +1811,7 @@ function AvailabilityMatrix({
           <tbody>
             {participants.map((participant) => (
               <tr key={participant.name} className="group">
-                <td className="sticky left-0 z-sticky border-b border-slate-100 bg-white py-2 pl-4 pr-3 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+                <td className="sticky left-0 z-sticky border-b border-slate-100 bg-surface py-2 pl-4 pr-3 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="whitespace-nowrap font-medium text-slate-900">
                       {participant.name}

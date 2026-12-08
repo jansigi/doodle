@@ -505,7 +505,7 @@ function CombinationEditor({
 
         <div
           key={selected.id}
-          className="animate-fade-in rounded-lg border border-slate-200 bg-white p-4 shadow-xs"
+          className="animate-fade-in rounded-lg border border-slate-200 bg-surface p-4 shadow-xs"
         >
           <p className="text-sm text-slate-600">
             Wer{" "}
@@ -560,7 +560,7 @@ function CombinationEditor({
             {pairs.map(([a, b]) => (
               <li
                 key={`${a.id}|${b.id}`}
-                className="inline-flex h-8 animate-pop-in items-center gap-1.5 rounded-md border border-slate-200 bg-white pl-2.5 pr-0.5 text-sm text-slate-800 shadow-xs"
+                className="inline-flex h-8 animate-pop-in items-center gap-1.5 rounded-md border border-slate-200 bg-surface pl-2.5 pr-0.5 text-sm text-slate-800 shadow-xs"
               >
                 {displayLabel(a)}
                 <Plus className="h-3 w-3 text-slate-400" aria-hidden />
@@ -600,7 +600,7 @@ function Stepper({
   const stepButton =
     "grid w-7 place-items-center text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-35";
   return (
-    <div className="inline-flex h-9 items-stretch overflow-hidden rounded-md border border-slate-300 bg-white shadow-xs transition-[border-color,box-shadow] duration-150 focus-within:border-indigo-500 focus-within:ring-[3px] focus-within:ring-indigo-500/15">
+    <div className="inline-flex h-9 items-stretch overflow-hidden rounded-md border border-slate-300 bg-surface shadow-xs transition-[border-color,box-shadow] duration-150 focus-within:border-indigo-500 focus-within:ring-[3px] focus-within:ring-indigo-500/15">
       {/* Keyboard users type or use the arrow keys in the field itself. */}
       <button
         type="button"
