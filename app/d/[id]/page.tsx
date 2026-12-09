@@ -22,6 +22,13 @@ import {
   ToggleChip,
   handleRadioKeys,
 } from "../../ui";
+import {
+  AnimatedNumber,
+  Swap,
+  inertWhen,
+  useIndicator,
+  useMagnetic,
+} from "../../motion";
 
 interface PublicDoodle {
   id: string;
@@ -31,29 +38,35 @@ interface PublicDoodle {
   config: LineupConfig;
 }
 
+// The thumb carries the fill and ring of the answer and slides between the
+// options, the option itself only its text color.
 const AVAILABILITY_OPTIONS: Array<{
   value: Availability;
   label: string;
   icon: React.ReactNode;
-  activeClass: string;
+  thumbClass: string;
+  textClass: string;
 }> = [
   {
     value: "yes",
     label: "Ja",
     icon: <Check aria-hidden />,
-    activeClass: "bg-green-50 text-green-800 ring-green-600/30",
+    thumbClass: "bg-green-50 ring-green-600/30",
+    textClass: "text-green-800",
   },
   {
     value: "maybe",
     label: "Vielleicht",
     icon: <CircleHelp aria-hidden />,
-    activeClass: "bg-amber-50 text-amber-900 ring-amber-600/35",
+    thumbClass: "bg-amber-50 ring-amber-600/35",
+    textClass: "text-amber-900",
   },
   {
     value: "no",
     label: "Nein",
     icon: <X aria-hidden />,
-    activeClass: "bg-red-50 text-red-800 ring-red-600/30",
+    thumbClass: "bg-red-50 ring-red-600/30",
+    textClass: "text-red-800",
   },
 ];
 
@@ -114,6 +127,9 @@ export default function ParticipantPage() {
   const [renameInput, setRenameInput] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
+  const continueButtonRef = useMagnetic<HTMLButtonElement>();
+  const saveButtonRef = useMagnetic<HTMLButtonElement>();
+  const monthly = useIndicator<HTMLDivElement>(String(maxPerMonth));
 
   useEffect(() => {
     fetch(`/api/doodles/${id}`, { cache: "no-store" })
@@ -362,21 +378,29 @@ export default function ParticipantPage() {
             />
           </div>
           <button
+            ref={continueButtonRef}
             type="submit"
             disabled={!nameInput.trim() || checkingName}
             className="btn btn-primary btn-lg w-full"
           >
-            {checkingName ? (
-              <>
-                <LoaderCircle className="animate-spin" aria-hidden />
-                Wird geprüft…
-              </>
-            ) : (
-              <>
-                Weiter
-                <ArrowRight aria-hidden />
-              </>
-            )}
+            <Swap
+              kind="content"
+              active={checkingName ? "busy" : "idle"}
+              items={{
+                idle: (
+                  <>
+                    Weiter
+                    <ArrowRight aria-hidden />
+                  </>
+                ),
+                busy: (
+                  <>
+                    <LoaderCircle className="animate-spin" aria-hidden />
+                    Wird geprüft…
+                  </>
+                ),
+              }}
+            />
           </button>
         </form>
       </div>
@@ -481,19 +505,30 @@ export default function ParticipantPage() {
             </div>
           </div>
         ))}
-        {hasMdRole(roles) && (
-          <label className="flex animate-pop-in cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-surface p-3.5 shadow-xs transition-colors hover:bg-slate-50">
-            <input
-              type="checkbox"
-              className="checkbox mt-0.5"
-              checked={canMd}
-              onChange={(event) => setCanMd(event.target.checked)}
-            />
-            <span className="text-sm font-medium text-slate-900">
-              Ich bin MD
-            </span>
-          </label>
-        )}
+        {/* Grows in below the roles once one of them can be MD, pushing
+            the rest down instead of popping in. Its own top padding stands
+            in for the section's spacing, so nothing is left when closed. */}
+        <div
+          className="collapsible !mt-0"
+          data-open={hasMdRole(roles)}
+          {...inertWhen(!hasMdRole(roles))}
+        >
+          <div>
+            <div className="pb-0.5 pt-4">
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-surface p-3.5 shadow-xs transition-colors hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  className="checkbox mt-0.5"
+                  checked={canMd}
+                  onChange={(event) => setCanMd(event.target.checked)}
+                />
+                <span className="text-sm font-medium text-slate-900">
+                  Ich bin MD
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
       </FormSection>
 
       <FormSection
@@ -501,9 +536,10 @@ export default function ParticipantPage() {
         description="Wie oft du höchstens eingeteilt werden möchtest. Der Wunsch wird berücksichtigt, wo es möglich ist."
       >
         <div
+          ref={monthly.containerRef}
           role="radiogroup"
           aria-label="Höchstens pro Monat"
-          className="inline-flex rounded-lg bg-slate-100 p-1"
+          className="relative inline-flex rounded-lg bg-slate-100 p-1"
           onKeyDown={(event) =>
             handleRadioKeys(
               event,
@@ -513,6 +549,11 @@ export default function ParticipantPage() {
             )
           }
         >
+          <span
+            ref={monthly.indicatorRef}
+            aria-hidden
+            className="motion-indicator absolute left-0 top-0 rounded-md bg-raised opacity-0 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)] transition-[transform,width,height,opacity] duration-[250ms] ease-out-quart dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
+          />
           {MONTHLY_OPTIONS.map((option) => {
             const selected = maxPerMonth === option.value;
             return (
@@ -522,11 +563,10 @@ export default function ParticipantPage() {
                 role="radio"
                 aria-checked={selected}
                 tabIndex={selected ? 0 : -1}
+                data-indicator-key={String(option.value)}
                 onClick={() => setMaxPerMonth(option.value)}
-                className={`h-10 min-w-[3rem] rounded-md px-3.5 text-sm font-medium transition-[color,background-color,box-shadow] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 sm:h-9 ${
-                  selected
-                    ? "bg-raised text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
-                    : "text-slate-600 hover:text-slate-900"
+                className={`relative h-10 min-w-[3rem] rounded-md px-3.5 text-sm font-medium transition-[color,scale] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:[scale:0.96] sm:h-9 ${
+                  selected ? "text-slate-900" : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 {option.label}
@@ -623,28 +663,34 @@ export default function ParticipantPage() {
                 Gespeichert. Du kannst es jederzeit ändern.
               </p>
             ) : (
-              <p className="tabular-nums text-slate-600">
+              <p className="text-slate-600">
                 <span className="font-medium text-slate-900">
-                  {answeredCount}
+                  <AnimatedNumber value={answeredCount} />
                 </span>{" "}
                 von {doodle.dates.length} beantwortet
               </p>
             )}
           </div>
           <button
+            ref={saveButtonRef}
             type="button"
             onClick={save}
             disabled={submitting || deleting}
             className="btn btn-primary btn-lg sm:h-10"
           >
-            {submitting ? (
-              <>
-                <LoaderCircle className="animate-spin" aria-hidden />
-                Speichert…
-              </>
-            ) : (
-              "Speichern"
-            )}
+            <Swap
+              kind="content"
+              active={submitting ? "busy" : "idle"}
+              items={{
+                idle: "Speichern",
+                busy: (
+                  <>
+                    <LoaderCircle className="animate-spin" aria-hidden />
+                    Speichert…
+                  </>
+                ),
+              }}
+            />
           </button>
         </div>
       </div>
@@ -677,15 +723,26 @@ function AvailabilityPicker({
   value: Availability | undefined;
   onChange: (value: Availability) => void;
 }) {
+  const { containerRef, indicatorRef } = useIndicator<HTMLDivElement>(value);
+  const active = AVAILABILITY_OPTIONS.find((option) => option.value === value);
   return (
     <div
+      ref={containerRef}
       role="radiogroup"
       aria-label={`Verfügbarkeit am ${formatDateGerman(date)}`}
-      className="grid w-[13.5rem] shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5 sm:w-[19rem]"
+      className="relative grid w-[13.5rem] shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5 sm:w-[19rem]"
       onKeyDown={(event) =>
         handleRadioKeys(event, AVAILABILITY_VALUES, value, onChange)
       }
     >
+      {/* Slides to the new answer and takes on its color on the way. */}
+      <span
+        ref={indicatorRef}
+        aria-hidden
+        className={`motion-indicator absolute left-0 top-0 rounded-md opacity-0 shadow-xs ring-1 ring-inset transition-[transform,width,height,opacity,background-color,box-shadow] duration-[250ms] ease-out-quart ${
+          active?.thumbClass ?? ""
+        }`}
+      />
       {AVAILABILITY_OPTIONS.map((option, index) => {
         const selected = value === option.value;
         // Without an answer yet, the first option is the tab stop.
@@ -697,10 +754,11 @@ function AvailabilityPicker({
             role="radio"
             aria-checked={selected}
             tabIndex={tabStop ? 0 : -1}
+            data-indicator-key={option.value}
             onClick={() => onChange(option.value)}
-            className={`flex h-10 items-center justify-center gap-1.5 rounded-md text-[13px] font-medium transition-[color,background-color,box-shadow] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 sm:h-9 sm:text-sm [&_svg]:hidden [&_svg]:h-3.5 [&_svg]:w-3.5 sm:[&_svg]:block ${
+            className={`relative flex h-10 items-center justify-center gap-1.5 rounded-md text-[13px] font-medium transition-[color,background-color,scale] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:[scale:0.96] sm:h-9 sm:text-sm [&_svg]:hidden [&_svg]:h-3.5 [&_svg]:w-3.5 sm:[&_svg]:block ${
               selected
-                ? `${option.activeClass} shadow-xs ring-1 ring-inset`
+                ? option.textClass
                 : "text-slate-600 hover:bg-raised/60 hover:text-slate-900"
             }`}
           >

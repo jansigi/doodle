@@ -19,6 +19,13 @@ import type {
 import { formatDateGerman, mdEnabled, roleLabel } from "@/lib/roles";
 import { groupByMonth, toIsoDate } from "@/lib/dates";
 import { handleRadioKeys } from "../../../ui";
+import {
+  AnimatedNumber,
+  Flip,
+  inertWhen,
+  useEnterFrom,
+  useIndicator,
+} from "../../../motion";
 import type { AdminParticipant } from "./plan-controls";
 import {
   AVAILABILITY_LABELS,
@@ -56,7 +63,8 @@ export function DateStrip({
   flagged?: ReadonlySet<string>;
   onSelect: (date: string) => void;
 }) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
+  const { containerRef: scrollerRef, indicatorRef } =
+    useIndicator<HTMLDivElement>(selected);
   const hasCentered = useRef(false);
   const today = toIsoDate(new Date());
 
@@ -76,7 +84,7 @@ export function DateStrip({
       behavior: hasCentered.current && !reduceMotion ? "smooth" : "auto",
     });
     hasCentered.current = true;
-  }, [selected]);
+  }, [selected, scrollerRef]);
 
   const months = groupByMonth(dates);
   return (
@@ -89,6 +97,12 @@ export function DateStrip({
       // there is more to scroll. The scrollbar would only cover the chips.
       className="scroll-x -mx-4 flex gap-3 px-4 pb-1.5 [mask-image:linear-gradient(to_right,transparent,#000_1rem,#000_calc(100%-1rem),transparent)] [scrollbar-width:none] sm:-mx-6 sm:px-6 [&::-webkit-scrollbar]:hidden"
     >
+      {/* The selected chip's fill, sliding from date to date. */}
+      <span
+        ref={indicatorRef}
+        aria-hidden
+        className="motion-indicator absolute left-0 top-0 rounded-lg bg-indigo-600 opacity-0 shadow-[inset_0_1px_0_rgb(255_255_255/0.14)] transition-[transform,width,height,opacity] duration-[250ms] ease-out-quart"
+      />
       {months.map((month, index) => {
         const showYear =
           index === 0 ||
@@ -119,17 +133,18 @@ export function DateStrip({
                     })}${isFlagged ? ", mit Hinweisen" : ""}`}
                     tabIndex={isSelected ? 0 : -1}
                     data-date={date}
+                    data-indicator-key={date}
                     onClick={() => onSelect(date)}
-                    className={`relative flex h-14 w-11 flex-col items-center justify-center rounded-lg transition-colors duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 ${
+                    className={`relative flex h-14 w-11 flex-col items-center justify-center rounded-lg transition-[color,background-color,scale] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 active:[scale:0.94] ${
                       isSelected
-                        ? "bg-indigo-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14)]"
+                        ? "text-white"
                         : date < today
                           ? "text-slate-500 hover:bg-slate-100"
                           : "text-slate-900 hover:bg-slate-100"
                     }`}
                   >
                     <span
-                      className={`text-[11px] font-medium leading-4 ${
+                      className={`text-[11px] font-medium leading-4 transition-colors duration-150 ${
                         isSelected ? "text-white/75" : "text-slate-500"
                       }`}
                     >
@@ -189,8 +204,8 @@ function DateHeader({
             month: "long",
           })}
         </h3>
-        <p className="text-xs tabular-nums text-slate-500">
-          Termin {index + 1} von {dates.length}
+        <p className="text-xs text-slate-500">
+          Termin <AnimatedNumber value={index + 1} /> von {dates.length}
         </p>
       </div>
       <button
@@ -204,20 +219,6 @@ function DateHeader({
       </button>
     </div>
   );
-}
-
-// The content of a newly chosen date slides in from the side it comes from.
-// Empty on the first render and on re-renders of the same date.
-function useEnterAnimation(dates: string[], date: string): string {
-  const previous = useRef(date);
-  const from = previous.current;
-  useEffect(() => {
-    previous.current = date;
-  }, [date]);
-  if (from === date) return "";
-  return dates.indexOf(date) > dates.indexOf(from)
-    ? "animate-enter-from-right"
-    : "animate-enter-from-left";
 }
 
 function hintPrefix(date: string): string {
@@ -245,7 +246,7 @@ export function PlanDateView({
   onSelect: (date: string) => void;
   onChange: (date: string, updated: DateAssignment) => void;
 }) {
-  const enter = useEnterAnimation(dates, selected);
+  const enter = useEnterFrom(dates, selected);
   const flagged = new Set(
     dates.filter((date) =>
       warnings.some((warning) => warning.startsWith(hintPrefix(date)))
@@ -263,9 +264,10 @@ export function PlanDateView({
         {flagged.size > 0 && (
           <span className="flex items-center gap-1.5">
             <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
-            {flagged.size === 1
-              ? "1 Termin mit Hinweisen"
-              : `${flagged.size} Termine mit Hinweisen`}
+            <span>
+              <AnimatedNumber value={flagged.size} />{" "}
+              {flagged.size === 1 ? "Termin" : "Termine"} mit Hinweisen
+            </span>
           </span>
         )}
       </div>
@@ -307,8 +309,8 @@ export function PlanDateView({
                         {role.label}
                       </span>
                       {role.max > 1 && (
-                        <span className="tabular-nums text-slate-500">
-                          {count} von {role.max}
+                        <span className="text-slate-500">
+                          <AnimatedNumber value={count} /> von {role.max}
                         </span>
                       )}
                     </div>
@@ -379,16 +381,24 @@ export function AvailabilityViews({
   onDelete: (participantName: string) => void;
 }) {
   const [mode, setMode] = useState<AvailabilityMode>("date");
+  const modeEnter = useEnterFrom(AVAILABILITY_MODE_VALUES, mode);
+  const { containerRef, indicatorRef } = useIndicator<HTMLDivElement>(mode);
   return (
     <div className="space-y-4">
       <div
+        ref={containerRef}
         role="radiogroup"
         aria-label="Verfügbarkeiten anzeigen"
-        className="grid grid-cols-2 gap-0.5 rounded-lg bg-slate-100 p-0.5"
+        className="relative grid grid-cols-2 gap-0.5 rounded-lg bg-slate-100 p-0.5"
         onKeyDown={(event) =>
           handleRadioKeys(event, AVAILABILITY_MODE_VALUES, mode, setMode)
         }
       >
+        <span
+          ref={indicatorRef}
+          aria-hidden
+          className="motion-indicator absolute left-0 top-0 rounded-md bg-raised opacity-0 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)] transition-[transform,width,height,opacity] duration-[250ms] ease-out-quart dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
+        />
         {AVAILABILITY_MODES.map((option) => {
           const isSelected = option.value === mode;
           return (
@@ -398,11 +408,10 @@ export function AvailabilityViews({
               role="radio"
               aria-checked={isSelected}
               tabIndex={isSelected ? 0 : -1}
+              data-indicator-key={option.value}
               onClick={() => setMode(option.value)}
-              className={`h-10 rounded-md text-sm font-medium transition-[color,background-color,box-shadow] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
-                isSelected
-                  ? "bg-raised text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
-                  : "text-slate-600 hover:text-slate-900"
+              className={`relative h-10 rounded-md text-sm font-medium transition-[color,scale] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:[scale:0.97] ${
+                isSelected ? "text-slate-900" : "text-slate-600 hover:text-slate-900"
               }`}
             >
               {option.label}
@@ -410,25 +419,31 @@ export function AvailabilityViews({
           );
         })}
       </div>
+      {/* «Nach Person» comes in from the right, «Nach Termin» from the
+          left, like their places in the switch. */}
       {mode === "date" ? (
-        <AvailabilityByDate
-          dates={dates}
-          config={config}
-          plan={plan}
-          participants={participants}
-          selected={selected}
-          onSelect={onSelect}
-        />
+        <div key="date" className={modeEnter}>
+          <AvailabilityByDate
+            dates={dates}
+            config={config}
+            plan={plan}
+            participants={participants}
+            selected={selected}
+            onSelect={onSelect}
+          />
+        </div>
       ) : (
-        <AvailabilityByPerson
-          doodleId={doodleId}
-          status={status}
-          dates={dates}
-          config={config}
-          participants={participants}
-          busy={busy}
-          onDelete={onDelete}
-        />
+        <div key="person" className={modeEnter}>
+          <AvailabilityByPerson
+            doodleId={doodleId}
+            status={status}
+            dates={dates}
+            config={config}
+            participants={participants}
+            busy={busy}
+            onDelete={onDelete}
+          />
+        </div>
       )}
     </div>
   );
@@ -483,7 +498,7 @@ function AvailabilityByDate({
   selected: string;
   onSelect: (date: string) => void;
 }) {
-  const enter = useEnterAnimation(dates, selected);
+  const enter = useEnterFrom(dates, selected);
   const groups: Record<Availability | "none", AdminParticipant[]> = {
     yes: [],
     maybe: [],
@@ -513,16 +528,27 @@ function AvailabilityByDate({
       <DateStrip dates={dates} selected={selected} onSelect={onSelect} />
       <div className="card overflow-hidden">
         <DateHeader dates={dates} date={selected} onSelect={onSelect} />
-        <div key={selected} className={enter}>
-          {/* The answers of this date at a glance, in the order of the
-              groups below. */}
-          <div className="px-4 pb-3" aria-hidden>
-            <div className="flex h-1.5 overflow-hidden rounded-full bg-slate-100">
-              <span className="bg-green-500" style={{ width: share(groups.yes.length) }} />
-              <span className="bg-amber-400" style={{ width: share(groups.maybe.length) }} />
-              <span className="bg-red-400" style={{ width: share(groups.no.length) }} />
-            </div>
+        {/* The answers of this date at a glance, in the order of the groups
+            below. Stays in place when the date changes, so the shares grow
+            and shrink to the new date. */}
+        <div className="px-4 pb-3" aria-hidden>
+          <div className="flex h-1.5 overflow-hidden rounded-full bg-slate-100">
+            {(
+              [
+                ["bg-green-500", groups.yes.length],
+                ["bg-amber-400", groups.maybe.length],
+                ["bg-red-400", groups.no.length],
+              ] as const
+            ).map(([color, count]) => (
+              <span
+                key={color}
+                className={`${color} transition-[width] duration-300 ease-out-quart`}
+                style={{ width: share(count) }}
+              />
+            ))}
           </div>
+        </div>
+        <div key={selected} className={enter}>
           {(["yes", "maybe"] as const).map(
             (value) =>
               groups[value].length > 0 && (
@@ -645,9 +671,18 @@ function AvailabilityByPerson({
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const months = groupByMonth(dates);
+  // Weekly dates line up in columns like a calendar (first, second, ...
+  // date of the month), spread over the width. A month with more dates
+  // than fit as columns wraps instead.
+  const columns = Math.max(1, ...months.map((month) => month.dates.length));
+  const asColumns = columns <= 7;
 
   return (
-    <ul className="card divide-y divide-slate-100 overflow-hidden">
+    <Flip
+      as="ul"
+      className="card divide-y divide-slate-100 overflow-hidden"
+      flipKey={participants.map((participant) => participant.name).join("|")}
+    >
       {participants.map((participant, index) => {
         const isOpen = expanded === participant.name;
         const counts = { yes: 0, maybe: 0, no: 0 };
@@ -657,7 +692,11 @@ function AvailabilityByPerson({
         });
         const detailsId = `availability-person-${index}`;
         return (
-          <li key={participant.name}>
+          <li
+            key={participant.name}
+            data-flip-id={participant.name}
+            data-entry={participant.name}
+          >
             <button
               type="button"
               aria-expanded={isOpen}
@@ -710,61 +749,88 @@ function AvailabilityByPerson({
                 aria-hidden
               />
             </button>
-            {isOpen && (
-              <div id={detailsId} className="animate-fade-in px-4 pb-4">
-                <div className="space-y-2 rounded-lg bg-slate-50 p-3">
-                  {months.map((month) => (
-                    <div key={month.key} className="flex gap-2">
-                      <span className="w-10 shrink-0 pt-px text-xs font-medium text-slate-500">
-                        {parseDate(month.dates[0]).toLocaleDateString("de-CH", {
-                          month: "short",
-                        })}
-                      </span>
-                      <div className="flex flex-wrap gap-1">
-                        {month.dates.map((date) => (
-                          <span
-                            key={date}
-                            className="flex w-8 flex-col items-center gap-0.5"
-                          >
-                            <span className="text-[11px] tabular-nums text-slate-500">
-                              {parseDate(date).getDate()}.
-                            </span>
-                            <AvailabilityMark value={participant.availability[date]} />
+            {/* Grows open below the row, which stays where it is. */}
+            <div
+              id={detailsId}
+              className="collapsible"
+              data-open={isOpen}
+              {...inertWhen(!isOpen)}
+            >
+              <div>
+                <div className="px-4 pb-4">
+                  {/* Full width on phones. Wider screens would stretch the
+                      columns too far apart, so there it keeps its own width. */}
+                  <div className="space-y-2.5 rounded-lg bg-slate-50 p-3 sm:w-fit">
+                    {months.map((month) => {
+                      const cells = month.dates.map((date) => (
+                        <span
+                          key={date}
+                          className={`flex flex-col items-center gap-0.5 ${
+                            asColumns ? "" : "w-8"
+                          }`}
+                        >
+                          <span className="text-[11px] tabular-nums text-slate-500">
+                            {parseDate(date).getDate()}.
                           </span>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {/* Editing happens on the participant page, only possible
-                      while the doodle is still open. */}
-                  {status === "open" && (
-                    <a
-                      href={`/d/${doodleId}?name=${encodeURIComponent(participant.name)}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-secondary h-10"
+                          <AvailabilityMark value={participant.availability[date]} />
+                        </span>
+                      ));
+                      const label = (
+                        <span className="pt-px text-xs font-medium text-slate-500">
+                          {parseDate(month.dates[0]).toLocaleDateString("de-CH", {
+                            month: "short",
+                          })}
+                        </span>
+                      );
+                      return asColumns ? (
+                        <div
+                          key={month.key}
+                          className="grid items-start gap-x-1"
+                          style={{
+                            gridTemplateColumns: `2.25rem repeat(${columns}, minmax(2rem, 3.5rem))`,
+                          }}
+                        >
+                          {label}
+                          {cells}
+                        </div>
+                      ) : (
+                        <div key={month.key} className="flex gap-2">
+                          <span className="w-9 shrink-0">{label}</span>
+                          <div className="flex flex-wrap gap-1">{cells}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {/* Editing happens on the participant page, only possible
+                        while the doodle is still open. */}
+                    {status === "open" && (
+                      <a
+                        href={`/d/${doodleId}?name=${encodeURIComponent(participant.name)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-secondary h-10"
+                      >
+                        <Pencil aria-hidden />
+                        Bearbeiten
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDelete(participant.name)}
+                      disabled={busy}
+                      className="btn btn-danger h-10"
                     >
-                      <Pencil aria-hidden />
-                      Bearbeiten
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onDelete(participant.name)}
-                    disabled={busy}
-                    className="btn btn-danger h-10"
-                  >
-                    <Trash2 aria-hidden />
-                    Löschen
-                  </button>
+                      <Trash2 aria-hidden />
+                      Löschen
+                    </button>
+                  </div>
                 </div>
               </div>
-            )}
+            </div>
           </li>
         );
       })}
-    </ul>
+    </Flip>
   );
 }

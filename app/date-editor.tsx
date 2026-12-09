@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CalendarDays, Plus, Undo2, X } from "lucide-react";
 import { formatDateGerman } from "@/lib/roles";
 import { groupByMonth, weeklyDates } from "@/lib/dates";
+import { AnimatedNumber, Flip, Swap, animateOut } from "./motion";
 
 // Index matches JavaScript's Date.getDay() (0 = Sonntag).
 const WEEKDAYS = [
@@ -107,7 +108,8 @@ type DateState = "kept" | "added" | "removed";
 
 // The chosen dates as chips, grouped by month. With `savedDates` (editing an
 // existing doodle) new dates are marked and removed ones stay visible, struck
-// through and restorable, until the change is saved.
+// through and restorable, until the change is saved. Chips that go away
+// leave visibly, the others close the gap, and added ones slide into place.
 export function DateList({
   dates,
   savedDates,
@@ -140,10 +142,10 @@ export function DateList({
     );
 
   return (
-    <div className="space-y-4">
+    <Flip className="space-y-4" flipKey={shown.join("|")}>
       <p className="text-sm text-slate-600">
-        <span className="font-medium tabular-nums text-slate-900">
-          {dates.length}
+        <span className="font-medium text-slate-900">
+          <AnimatedNumber value={dates.length} />
         </span>{" "}
         {dates.length === 1 ? "Termin" : "Termine"}
       </p>
@@ -156,6 +158,8 @@ export function DateList({
                 key={date}
                 date={date}
                 state={stateOf(date)}
+                // A saved date stays as a struck-through chip instead.
+                leaves={!savedDates?.includes(date)}
                 onRemove={() => onRemove(date)}
                 onRestore={() => onRestore?.(date)}
               />
@@ -163,7 +167,7 @@ export function DateList({
           </ul>
         </div>
       ))}
-    </div>
+    </Flip>
   );
 }
 
@@ -185,19 +189,34 @@ const CHIP_STYLES: Record<DateState, { chip: string; button: string }> = {
 function DateChip({
   date,
   state,
+  leaves,
   onRemove,
   onRestore,
 }: {
   date: string;
   state: DateState;
+  // Whether removing takes the chip away (rather than striking it through).
+  leaves: boolean;
   onRemove: () => void;
   onRestore: () => void;
 }) {
+  const chipRef = useRef<HTMLLIElement>(null);
+  const leaving = useRef(false);
   const styles = CHIP_STYLES[state];
   const removed = state === "removed";
+
+  function remove() {
+    if (!leaves) return onRemove();
+    if (leaving.current || !chipRef.current) return;
+    leaving.current = true;
+    animateOut([chipRef.current]).finished.then(onRemove);
+  }
+
   return (
     <li
-      className={`inline-flex h-8 animate-pop-in items-center gap-0.5 rounded-md border pr-0.5 text-sm tabular-nums ${
+      ref={chipRef}
+      data-flip-id={date}
+      className={`inline-flex h-8 items-center gap-0.5 rounded-md border pr-0.5 text-sm tabular-nums transition-[color,background-color,border-color] duration-200 ease-out-quart ${
         state === "added" ? "pl-2" : "pl-2.5"
       } ${styles.chip}`}
     >
@@ -205,23 +224,26 @@ function DateChip({
       {state === "added" && (
         <Plus className="mr-0.5 h-3 w-3 text-indigo-600" strokeWidth={2.5} aria-hidden />
       )}
-      <span className={removed ? "line-through decoration-slate-400" : ""}>
+      <span className="strike" data-struck={removed}>
         {formatDateGerman(date).slice(0, -5)}
       </span>
       {state === "added" && <span className="sr-only">(neu)</span>}
       {removed && <span className="sr-only">(wird entfernt)</span>}
       <button
         type="button"
-        onClick={removed ? onRestore : onRemove}
+        onClick={removed ? onRestore : remove}
         aria-label={`${formatDateGerman(date)} ${removed ? "wiederherstellen" : "entfernen"}`}
         title={removed ? "Wiederherstellen" : "Entfernen"}
-        className={`grid h-7 w-7 place-items-center rounded text-slate-500 transition-colors hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${styles.button}`}
+        className={`grid h-7 w-7 place-items-center rounded text-slate-500 transition-[color,background-color,scale] duration-150 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:[scale:0.9] ${styles.button}`}
       >
-        {removed ? (
-          <Undo2 className="h-3.5 w-3.5" aria-hidden />
-        ) : (
-          <X className="h-3.5 w-3.5" aria-hidden />
-        )}
+        {/* The cross turns into the undo arrow and back. */}
+        <Swap
+          active={removed ? "restore" : "remove"}
+          items={{
+            remove: <X className="h-3.5 w-3.5" aria-hidden />,
+            restore: <Undo2 className="h-3.5 w-3.5" aria-hidden />,
+          }}
+        />
       </button>
     </li>
   );

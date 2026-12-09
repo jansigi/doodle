@@ -7,9 +7,9 @@ import {
   planForDates,
 } from "@/lib/planner";
 import { normalizePlan, normalizeRoles } from "@/lib/migrate";
-import { parseLineupConfig, storedLineup } from "@/lib/roles";
+import { findRole, parseLineupConfig, storedLineup } from "@/lib/roles";
 import { parseDates } from "@/lib/dates";
-import type { Participant, Plan } from "@/lib/types";
+import type { Availability, Participant, Plan } from "@/lib/types";
 
 type AdminAction =
   | "login"
@@ -20,7 +20,8 @@ type AdminAction =
   | "updateDates"
   | "updateTitle"
   | "updateConfig"
-  | "deleteParticipant";
+  | "deleteParticipant"
+  | "restoreParticipant";
 
 export async function POST(
   request: NextRequest,
@@ -67,6 +68,50 @@ export async function POST(
       .delete()
       .eq("doodle_id", params.id)
       .eq("name", participantName);
+    if (error)
+      return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  // Undo of a deletion: the entry comes back as it was, read with the
+  // current lineup and dates like any other entry. Also while closed, since
+  // the admin could delete it then too.
+  if (action === "restoreParticipant") {
+    const entry = body.participant ?? {};
+    const participantName: string =
+      typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!participantName)
+      return NextResponse.json({ error: "Name fehlt" }, { status: 400 });
+    const roles = normalizeRoles(
+      Array.isArray(entry.roles) ? entry.roles : [],
+      config
+    );
+    const validDates = new Set<string>(dates);
+    const availability = Object.fromEntries(
+      Object.entries((entry.availability ?? {}) as Record<string, unknown>).filter(
+        ([date, value]) =>
+          validDates.has(date) &&
+          ["yes", "maybe", "no"].includes(value as Availability)
+      )
+    );
+    const maxPerMonth =
+      Number.isInteger(entry.max_per_month) &&
+      entry.max_per_month >= 1 &&
+      entry.max_per_month <= 10
+        ? entry.max_per_month
+        : null;
+    const { error } = await supabase.from("participants").upsert(
+      {
+        doodle_id: params.id,
+        name: participantName,
+        roles,
+        can_md:
+          Boolean(entry.can_md) &&
+          roles.some((role) => findRole(config, role)?.canMd),
+        max_per_month: maxPerMonth,
+        availability,
+      },
+      { onConflict: "doodle_id,name" }
+    );
     if (error)
       return NextResponse.json({ error: error.message }, { status: 500 });
   }

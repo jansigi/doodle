@@ -1,9 +1,8 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
+  GripVertical,
   LoaderCircle,
   Minus,
   Pencil,
@@ -11,6 +10,7 @@ import {
   RotateCcw,
   Trash2,
   TriangleAlert,
+  Undo2,
   X,
 } from "lucide-react";
 import type { LineupConfig, RoleConfig, RoleId } from "@/lib/types";
@@ -33,6 +33,15 @@ import {
   panelId,
   tabId,
 } from "./ui";
+import {
+  AnimatedNumber,
+  EASE_OUT,
+  Flip,
+  animateOut,
+  prefersReducedMotion,
+  useEnterFrom,
+  useIndicator,
+} from "./motion";
 
 function peopleCount(role: RoleConfig): string {
   return `${formatRoleCount(role)} ${role.max === 1 ? "Person" : "Personen"}`;
@@ -210,6 +219,18 @@ function parseCount(value: string): number {
 
 type EditorTab = "roles" | "combinations";
 
+const EDITOR_TABS: readonly EditorTab[] = ["roles", "combinations"];
+
+// The last removed role with everything needed to put it back where it was:
+// its place, its combinations and the «only combined» settings of roles
+// that lost their last combination with it.
+interface RemovedRole {
+  role: RoleConfig;
+  index: number;
+  pairs: Array<[RoleId, RoleId]>;
+  strandedIds: RoleId[];
+}
+
 export function LineupEditorDialog({
   initial,
   applyLabel = "Übernehmen",
@@ -237,6 +258,12 @@ export function LineupEditorDialog({
   );
   const [tab, setTab] = useState<EditorTab>("roles");
   const [focusRoleId, setFocusRoleId] = useState<string | null>(null);
+  const [lastRemoved, setLastRemoved] = useState<RemovedRole | null>(null);
+  const tabEnter = useEnterFrom(EDITOR_TABS, tab);
+  // A role leaves with an animation first, so its removal runs a moment
+  // after the click and must see the state of that moment.
+  const latest = useRef({ roles, combinations });
+  latest.current = { roles, combinations };
 
   const parsed = parseLineupConfig({ roles, combinations });
   const validationError = "error" in parsed ? parsed.error : null;
@@ -268,18 +295,57 @@ export function LineupEditorDialog({
     });
   }
 
-  // A removed role takes its combinations with it.
+  // A removed role takes its combinations with it. It can be put back
+  // until the next one is removed.
   function removeRole(id: string) {
-    const remainingCombinations = combinations.filter(
+    const { roles: currentRoles, combinations: currentCombinations } =
+      latest.current;
+    const index = currentRoles.findIndex((role) => role.id === id);
+    if (index < 0) return;
+    const remainingCombinations = currentCombinations.filter(
       (pair) => !pair.includes(id)
     );
-    setRoles((current) =>
-      withoutStrandedRoles(
-        current.filter((role) => role.id !== id),
-        remainingCombinations
-      )
+    const remainingRoles = withoutStrandedRoles(
+      currentRoles.filter((role) => role.id !== id),
+      remainingCombinations
     );
+    setLastRemoved({
+      role: currentRoles[index],
+      index,
+      pairs: currentCombinations.filter((pair) => pair.includes(id)),
+      strandedIds: currentRoles
+        .filter(
+          (role) =>
+            role.onlyCombined &&
+            remainingRoles.some(
+              (remaining) => remaining.id === role.id && !remaining.onlyCombined
+            )
+        )
+        .map((role) => role.id),
+    });
+    setRoles(remainingRoles);
     setCombinations(remainingCombinations);
+  }
+
+  // Back to its old place, with the combinations whose other role still
+  // exists.
+  function undoRemove() {
+    if (!lastRemoved) return;
+    const { role, index, pairs, strandedIds } = lastRemoved;
+    const present = new Set([role.id, ...roles.map((current) => current.id)]);
+    const restoredPairs = pairs.filter((pair) =>
+      pair.every((id) => present.has(id))
+    );
+    const restoredRoles = roles.map((current) =>
+      strandedIds.includes(current.id) &&
+      restoredPairs.some((pair) => pair.includes(current.id))
+        ? { ...current, onlyCombined: true }
+        : current
+    );
+    restoredRoles.splice(Math.min(index, restoredRoles.length), 0, role);
+    setRoles(restoredRoles);
+    setCombinations([...combinations, ...restoredPairs]);
+    setLastRemoved(null);
   }
 
   // Moves within the role's own group (singing or instruments).
@@ -353,21 +419,26 @@ export function LineupEditorDialog({
         role="tabpanel"
         id={panelId("lineup", tab)}
         aria-labelledby={tabId("lineup", tab)}
-        className="flex-1 overflow-y-auto px-6 py-5 sm:min-h-[27rem]"
+        // No sideways scrolling while a tab slides in.
+        className="flex-1 overflow-y-auto overflow-x-hidden px-6 py-5 sm:min-h-[27rem]"
       >
         {tab === "roles" ? (
-          <div className="space-y-7">
+          <div key="roles" className={`space-y-7 ${tabEnter}`}>
             <RoleGroupEditor
               title="Gesang"
               singing
               roles={roles.filter((role) => role.singing)}
               canAdd={roles.length < MAX_ROLES}
               focusRoleId={focusRoleId}
+              removedRole={
+                lastRemoved?.role.singing ? lastRemoved.role : null
+              }
               onUpdate={updateRole}
               onUpdateMin={updateMin}
               onUpdateMax={updateMax}
               onMove={moveRole}
               onRemove={removeRole}
+              onUndoRemove={undoRemove}
               onAdd={() => addRole(true)}
             />
             <RoleGroupEditor
@@ -376,11 +447,17 @@ export function LineupEditorDialog({
               roles={roles.filter((role) => !role.singing)}
               canAdd={roles.length < MAX_ROLES}
               focusRoleId={focusRoleId}
+              removedRole={
+                lastRemoved && !lastRemoved.role.singing
+                  ? lastRemoved.role
+                  : null
+              }
               onUpdate={updateRole}
               onUpdateMin={updateMin}
               onUpdateMax={updateMax}
               onMove={moveRole}
               onRemove={removeRole}
+              onUndoRemove={undoRemove}
               onAdd={() => addRole(false)}
             />
             <dl className="grid gap-x-5 gap-y-2 rounded-lg bg-slate-50 p-4 text-[13px] leading-relaxed text-slate-600 sm:grid-cols-[auto_1fr]">
@@ -399,14 +476,16 @@ export function LineupEditorDialog({
             </dl>
           </div>
         ) : (
-          <CombinationEditor
-            roles={roles}
-            combinations={combinations}
-            onToggle={toggleCombination}
-            onSetOnlyCombined={(id, onlyCombined) =>
-              updateRole(id, { onlyCombined })
-            }
-          />
+          <div key="combinations" className={tabEnter}>
+            <CombinationEditor
+              roles={roles}
+              combinations={combinations}
+              onToggle={toggleCombination}
+              onSetOnlyCombined={(id, onlyCombined) =>
+                updateRole(id, { onlyCombined })
+              }
+            />
+          </div>
         )}
       </div>
 
@@ -422,6 +501,7 @@ export function LineupEditorDialog({
           onClick={() => {
             setRoles(DEFAULT_LINEUP.roles);
             setCombinations(DEFAULT_LINEUP.combinations);
+            setLastRemoved(null);
           }}
           disabled={lineupsEqual({ roles, combinations }, DEFAULT_LINEUP)}
           className="btn btn-ghost btn-sm mr-auto"
@@ -475,6 +555,14 @@ function CombinationEditor({
   );
   const selected =
     ordered.find((role) => role.id === selectedId) ?? ordered[0];
+  const { containerRef, indicatorRef } = useIndicator<HTMLDivElement>(
+    selected?.id
+  );
+  const panelEnter = useEnterFrom(
+    ordered.map((role) => role.id),
+    selected?.id ?? ""
+  );
+  const leavingPairs = useRef(new Set<string>());
   if (!selected)
     return (
       <p className="text-sm text-slate-600">
@@ -505,6 +593,7 @@ function CombinationEditor({
 
       <div className="grid gap-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
         <div
+          ref={containerRef}
           role="radiogroup"
           aria-label="Rolle wählen"
           onKeyDown={(event) =>
@@ -515,8 +604,14 @@ function CombinationEditor({
               setSelectedId
             )
           }
-          className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 sm:mx-0 sm:flex-col sm:overflow-visible sm:px-0 sm:pb-0"
+          className="relative -mx-1 flex gap-1 overflow-x-auto px-1 pb-1 sm:mx-0 sm:flex-col sm:overflow-visible sm:px-0 sm:pb-0"
         >
+          {/* Slides to the selected role. */}
+          <span
+            ref={indicatorRef}
+            aria-hidden
+            className="motion-indicator absolute left-0 top-0 rounded-md bg-indigo-50 opacity-0 transition-[transform,width,height,opacity] duration-[250ms] ease-out-quart"
+          />
           {groups.map((group) => (
             <Fragment key={group.title}>
               <p className="hidden px-2.5 pb-1 pt-3 text-xs font-medium text-slate-500 first:pt-0 sm:block">
@@ -532,23 +627,24 @@ function CombinationEditor({
                     role="radio"
                     aria-checked={isSelected}
                     tabIndex={isSelected ? 0 : -1}
+                    data-indicator-key={role.id}
                     onClick={() => setSelectedId(role.id)}
-                    className={`flex shrink-0 items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
+                    className={`relative flex shrink-0 items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-sm font-medium transition-[color,background-color,scale] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:[scale:0.98] ${
                       isSelected
-                        ? "bg-indigo-50 text-indigo-900"
+                        ? "text-indigo-900"
                         : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
                     }`}
                   >
                     <span className="truncate">{displayLabel(role)}</span>
                     {count > 0 && (
                       <span
-                        className={`rounded-full px-1.5 text-xs tabular-nums ${
+                        className={`overflow-hidden rounded-full px-1.5 text-xs transition-colors duration-150 ${
                           isSelected
                             ? "bg-indigo-100 text-indigo-700"
                             : "bg-slate-100 text-slate-600"
                         }`}
                       >
-                        {count}
+                        <AnimatedNumber value={count} />
                       </span>
                     )}
                   </button>
@@ -560,7 +656,7 @@ function CombinationEditor({
 
         <div
           key={selected.id}
-          className="animate-fade-in rounded-lg border border-slate-200 bg-surface p-4 shadow-xs"
+          className={`rounded-lg border border-slate-200 bg-surface p-4 shadow-xs ${panelEnter}`}
         >
           <p className="text-sm text-slate-600">
             Wer{" "}
@@ -631,8 +727,8 @@ function CombinationEditor({
       <div>
         <p className="text-sm font-medium text-slate-900">
           Alle Kombinationen{" "}
-          <span className="font-normal tabular-nums text-slate-500">
-            ({pairs.length})
+          <span className="font-normal text-slate-500">
+            (<AnimatedNumber value={pairs.length} />)
           </span>
         </p>
         {pairs.length === 0 ? (
@@ -640,26 +736,43 @@ function CombinationEditor({
             Noch keine. Jede Person übernimmt pro Celebration genau eine Rolle.
           </p>
         ) : (
-          <ul className="mt-2 flex flex-wrap gap-2">
-            {pairs.map(([a, b]) => (
-              <li
-                key={`${a.id}|${b.id}`}
-                className="inline-flex h-8 animate-pop-in items-center gap-1.5 rounded-md border border-slate-200 bg-surface pl-2.5 pr-0.5 text-sm text-slate-800 shadow-xs"
-              >
-                {displayLabel(a)}
-                <Plus className="h-3 w-3 text-slate-400" aria-hidden />
-                {displayLabel(b)}
-                <button
-                  type="button"
-                  onClick={() => onToggle(a.id, b.id)}
-                  aria-label={`Kombination ${displayLabel(a)} und ${displayLabel(b)} entfernen`}
-                  className="grid h-7 w-7 place-items-center rounded text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+          <Flip
+            as="ul"
+            className="mt-2 flex flex-wrap gap-2"
+            flipKey={pairs.map(([a, b]) => `${a.id}+${b.id}`).join("|")}
+          >
+            {pairs.map(([a, b]) => {
+              const key = `${a.id}+${b.id}`;
+              return (
+                <li
+                  key={key}
+                  data-flip-id={key}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-surface pl-2.5 pr-0.5 text-sm text-slate-800 shadow-xs"
                 >
-                  <X className="h-3.5 w-3.5" aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
+                  {displayLabel(a)}
+                  <Plus className="h-3 w-3 text-slate-400" aria-hidden />
+                  {displayLabel(b)}
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      // Leaves first, then the others close the gap.
+                      const chip = event.currentTarget.closest("li");
+                      if (!chip || leavingPairs.current.has(key)) return;
+                      leavingPairs.current.add(key);
+                      animateOut([chip]).finished.then(() => {
+                        leavingPairs.current.delete(key);
+                        onToggle(a.id, b.id);
+                      });
+                    }}
+                    aria-label={`Kombination ${displayLabel(a)} und ${displayLabel(b)} entfernen`}
+                    className="grid h-7 w-7 place-items-center rounded text-slate-500 transition-[color,background-color,scale] duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:[scale:0.9]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </Flip>
         )}
       </div>
     </div>
@@ -720,17 +833,36 @@ function Stepper({
   );
 }
 
+// Where a dragged row is: the pointer that drags it, where it was grabbed,
+// where it should be on screen and how far it is moved from its own place.
+// `swapping` is set from a swap until React has rendered it, so a fast
+// pointer cannot ask for the same swap twice.
+interface RowDrag {
+  id: string;
+  pointerId: number;
+  grabOffset: number;
+  visualTop: number;
+  offset: number;
+  swapping: boolean;
+}
+
+// The same columns for the header and every row, so both groups line up.
+const ROLE_GRID =
+  "grid grid-cols-[2rem_minmax(0,1fr)_7rem_7rem_6rem_7rem] items-center";
+
 function RoleGroupEditor({
   title,
   singing,
   roles,
   canAdd,
   focusRoleId,
+  removedRole,
   onUpdate,
   onUpdateMin,
   onUpdateMax,
   onMove,
   onRemove,
+  onUndoRemove,
   onAdd,
 }: {
   title: string;
@@ -738,134 +870,326 @@ function RoleGroupEditor({
   roles: RoleConfig[];
   canAdd: boolean;
   focusRoleId: string | null;
+  // The last removed role, if it belonged to this group.
+  removedRole: RoleConfig | null;
   onUpdate: (id: string, changes: Partial<RoleConfig>) => void;
   onUpdateMin: (role: RoleConfig, min: number) => void;
   onUpdateMax: (role: RoleConfig, max: number) => void;
   onMove: (id: string, offset: -1 | 1) => void;
   onRemove: (id: string) => void;
+  onUndoRemove: () => void;
   onAdd: () => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<RowDrag | null>(null);
+  const stopDrag = useRef<(() => void) | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  // A grip moved with the keyboard gets its focus back after the reorder.
+  const refocusId = useRef<string | null>(null);
+  const leaving = useRef(new Set<string>());
+  // The pointer handlers live on the window and outlast a render.
+  const latest = useRef({ roles, onMove });
+  latest.current = { roles, onMove };
+
+  function rowOf(id: string): HTMLElement | null {
+    return (
+      listRef.current?.querySelector<HTMLElement>(
+        `[data-flip-id="${CSS.escape(id)}"]`
+      ) ?? null
+    );
+  }
+
+  function announcePosition(id: string) {
+    const current = latest.current.roles;
+    const index = current.findIndex((role) => role.id === id);
+    if (index >= 0)
+      setAnnouncement(
+        `${displayLabel(current[index])}: Position ${index + 1} von ${current.length}`
+      );
+  }
+
+  // After a reorder during a drag the row sits somewhere else in the
+  // layout. Its offset is corrected so it stays under the pointer.
+  useLayoutEffect(() => {
+    const state = drag.current;
+    if (state) {
+      const row = rowOf(state.id);
+      if (row) {
+        const naturalTop = row.getBoundingClientRect().top - state.offset;
+        state.offset = state.visualTop - naturalTop;
+        row.style.transform = `translateY(${state.offset}px)`;
+      }
+      state.swapping = false;
+    }
+    if (refocusId.current) {
+      rowOf(refocusId.current)
+        ?.querySelector<HTMLElement>("[data-grip]")
+        ?.focus();
+      refocusId.current = null;
+    }
+  });
+
+  useEffect(() => () => stopDrag.current?.(), []);
+
+  // Follows the pointer and swaps places with a neighbor as soon as the row
+  // covers half of it, so the others make room while dragging.
+  function dragTo(clientY: number) {
+    const state = drag.current;
+    const row = state && rowOf(state.id);
+    const list = listRef.current;
+    if (!state || !row || !list) return;
+    const rowRect = row.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    const naturalTop = rowRect.top - state.offset;
+    state.visualTop = Math.min(
+      Math.max(clientY - state.grabOffset, listRect.top),
+      listRect.bottom - rowRect.height
+    );
+    state.offset = state.visualTop - naturalTop;
+    row.style.transform = `translateY(${state.offset}px)`;
+
+    if (state.swapping) return;
+    const { roles: current, onMove: move } = latest.current;
+    const index = current.findIndex((role) => role.id === state.id);
+    const direction = state.offset > 0 ? 1 : -1;
+    const neighbor = current[index + direction];
+    const neighborRow = neighbor && rowOf(neighbor.id);
+    if (neighborRow && Math.abs(state.offset) > neighborRow.offsetHeight / 2) {
+      state.swapping = true;
+      move(state.id, direction);
+    }
+  }
+
+  function startDrag(event: React.PointerEvent<HTMLButtonElement>, id: string) {
+    // One row at a time, with the main button or one finger.
+    if (drag.current || event.button !== 0 || !event.isPrimary) return;
+    const row = rowOf(id);
+    if (!row) return;
+    event.preventDefault();
+    const rect = row.getBoundingClientRect();
+    const state: RowDrag = {
+      id,
+      pointerId: event.pointerId,
+      grabOffset: event.clientY - rect.top,
+      visualTop: rect.top,
+      offset: 0,
+      swapping: false,
+    };
+    drag.current = state;
+    setDraggingId(id);
+    document.documentElement.style.cursor = "grabbing";
+
+    // On the window rather than with pointer capture: reordering moves the
+    // row in the DOM, which would end a capture.
+    function onPointerMove(moveEvent: PointerEvent) {
+      if (moveEvent.pointerId === state.pointerId) dragTo(moveEvent.clientY);
+    }
+    function onPointerEnd(endEvent: PointerEvent) {
+      if (endEvent.pointerId === state.pointerId) finish();
+    }
+    function finish() {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      document.documentElement.style.cursor = "";
+      stopDrag.current = null;
+      drag.current = null;
+      setDraggingId(null);
+      // Settles into its place from wherever it was let go.
+      const row = rowOf(state.id);
+      if (row) {
+        row.style.transform = "";
+        if (!prefersReducedMotion() && Math.abs(state.offset) > 0.5)
+          row.animate(
+            [{ transform: `translateY(${state.offset}px)` }, { transform: "none" }],
+            { duration: 200, easing: EASE_OUT }
+          );
+      }
+      announcePosition(state.id);
+    }
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    stopDrag.current = finish;
+  }
+
+  function moveWithKeyboard(event: React.KeyboardEvent, role: RoleConfig) {
+    const direction =
+      event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (direction === 0) return;
+    event.preventDefault();
+    const index = roles.findIndex((current) => current.id === role.id);
+    if (!roles[index + direction]) return;
+    refocusId.current = role.id;
+    onMove(role.id, direction);
+    setAnnouncement(
+      `${displayLabel(role)}: Position ${index + direction + 1} von ${roles.length}`
+    );
+  }
+
+  // The row leaves first, then the rows below close the gap.
+  function remove(role: RoleConfig) {
+    const row = rowOf(role.id);
+    if (!row) return onRemove(role.id);
+    if (leaving.current.has(role.id)) return;
+    leaving.current.add(role.id);
+    animateOut([row]).finished.then(() => {
+      leaving.current.delete(role.id);
+      onRemove(role.id);
+    });
+  }
+
+  const hintId = `role-grip-hint-${singing ? "singing" : "instruments"}`;
+
   return (
     <section className="space-y-2">
       <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+      <p id={hintId} className="sr-only">
+        Ziehen oder mit den Pfeiltasten nach oben und unten verschieben.
+      </p>
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
       {roles.length > 0 && (
-        <div className="scroll-x -mx-1 px-1">
-          {/* Fixed columns so both groups line up under each other. */}
-          <table className="w-full min-w-[34rem] table-fixed text-sm">
-            <colgroup>
-              <col />
-              <col className="w-28" />
-              <col className="w-28" />
-              <col className="w-24" />
-              <col className="w-28" />
-            </colgroup>
-            <thead>
-              <tr className="text-left text-xs font-medium text-slate-500">
-                <th className="pb-1.5 pr-2 font-medium">Rolle</th>
-                <th className="px-1 pb-1.5 text-center font-medium">Mind.</th>
-                <th className="px-1 pb-1.5 text-center font-medium">Max.</th>
-                <th className="px-1 pb-1.5 text-center font-medium">
-                  MD möglich
-                </th>
-                <th className="pb-1.5">
-                  <span className="sr-only">Aktionen</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {roles.map((role, index) => {
-                const name = displayLabel(role);
-                return (
-                  <tr key={role.id} className="animate-pop-in">
-                    <td className="py-1 pr-2">
-                      <input
-                        className="input input-compact"
-                        value={role.label}
-                        maxLength={MAX_ROLE_LABEL_LENGTH}
-                        placeholder={singing ? "z.B. Chor" : "z.B. Cello"}
-                        aria-label="Name der Rolle"
-                        autoFocus={role.id === focusRoleId}
-                        onChange={(event) =>
-                          onUpdate(role.id, { label: event.target.value })
-                        }
-                      />
-                    </td>
-                    <td className="px-1 py-1 text-center">
-                      <Stepper
-                        value={role.min}
-                        min={0}
-                        max={MAX_PEOPLE_PER_ROLE}
-                        label={`${name}: Mindestanzahl`}
-                        onChange={(value) => onUpdateMin(role, value)}
-                      />
-                    </td>
-                    <td className="px-1 py-1 text-center">
-                      <Stepper
-                        value={role.max}
-                        min={1}
-                        max={MAX_PEOPLE_PER_ROLE}
-                        label={`${name}: Höchstanzahl`}
-                        onChange={(value) => onUpdateMax(role, value)}
-                      />
-                    </td>
-                    <td className="px-1 py-1 text-center">
-                      <input
-                        type="checkbox"
-                        className="checkbox"
-                        checked={role.canMd}
-                        aria-label={`${name}: MD möglich`}
-                        onChange={(event) =>
-                          onUpdate(role.id, { canMd: event.target.checked })
-                        }
-                      />
-                    </td>
-                    <td className="whitespace-nowrap py-1 pl-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onMove(role.id, -1)}
-                        disabled={index === 0}
-                        aria-label={`${name} nach oben`}
-                        title="Nach oben"
-                        className="btn btn-ghost btn-icon"
-                      >
-                        <ArrowUp aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onMove(role.id, 1)}
-                        disabled={index === roles.length - 1}
-                        aria-label={`${name} nach unten`}
-                        title="Nach unten"
-                        className="btn btn-ghost btn-icon"
-                      >
-                        <ArrowDown aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRemove(role.id)}
-                        aria-label={`${name} entfernen`}
-                        title="Entfernen"
-                        className="btn btn-ghost btn-icon hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 aria-hidden />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        // Room above and below, so a lifted row's shadow is not cut off.
+        <div className="scroll-x -mx-1 -my-1 px-1 py-1">
+          <div className="min-w-[36rem] text-sm">
+            <div className={`${ROLE_GRID} pb-1.5 text-xs font-medium text-slate-500`}>
+              <span />
+              <span className="pr-2">Rolle</span>
+              <span className="px-1 text-center">Mind.</span>
+              <span className="px-1 text-center">Max.</span>
+              <span className="px-1 text-center">MD möglich</span>
+              <span className="sr-only">Aktionen</span>
+            </div>
+            <div ref={listRef}>
+              <Flip flipKey={roles.map((role) => role.id).join("|")}>
+                {roles.map((role) => {
+                  const name = displayLabel(role);
+                  const isDragging = draggingId === role.id;
+                  return (
+                    <div
+                      key={role.id}
+                      data-flip-id={role.id}
+                      data-dragging={isDragging ? "" : undefined}
+                      className={`${ROLE_GRID} rounded-lg py-1 transition-[background-color,box-shadow] duration-150 ease-out-quart ${
+                        isDragging
+                          ? "relative z-10 bg-surface shadow-[0_0_0_1px_rgb(var(--slate-200)),0_8px_20px_-6px_rgb(15_23_42/0.22)]"
+                          : ""
+                      }`}
+                    >
+                      <div className="flex justify-center">
+                        <button
+                          type="button"
+                          data-grip
+                          aria-label={`${name} verschieben`}
+                          aria-describedby={hintId}
+                          title="Ziehen zum Verschieben"
+                          onPointerDown={(event) => startDrag(event, role.id)}
+                          onKeyDown={(event) => moveWithKeyboard(event, role)}
+                          className={`grid h-8 w-6 touch-none place-items-center rounded text-slate-400 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
+                            isDragging
+                              ? "cursor-grabbing text-slate-700"
+                              : "cursor-grab"
+                          }`}
+                        >
+                          <GripVertical className="h-4 w-4" aria-hidden />
+                        </button>
+                      </div>
+                      <div className="pr-2">
+                        <input
+                          className="input input-compact"
+                          value={role.label}
+                          maxLength={MAX_ROLE_LABEL_LENGTH}
+                          placeholder={singing ? "z.B. Chor" : "z.B. Cello"}
+                          aria-label="Name der Rolle"
+                          autoFocus={role.id === focusRoleId}
+                          onChange={(event) =>
+                            onUpdate(role.id, { label: event.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="flex justify-center px-1">
+                        <Stepper
+                          value={role.min}
+                          min={0}
+                          max={MAX_PEOPLE_PER_ROLE}
+                          label={`${name}: Mindestanzahl`}
+                          onChange={(value) => onUpdateMin(role, value)}
+                        />
+                      </div>
+                      <div className="flex justify-center px-1">
+                        <Stepper
+                          value={role.max}
+                          min={1}
+                          max={MAX_PEOPLE_PER_ROLE}
+                          label={`${name}: Höchstanzahl`}
+                          onChange={(value) => onUpdateMax(role, value)}
+                        />
+                      </div>
+                      <div className="flex justify-center px-1">
+                        <input
+                          type="checkbox"
+                          className="checkbox"
+                          checked={role.canMd}
+                          aria-label={`${name}: MD möglich`}
+                          onChange={(event) =>
+                            onUpdate(role.id, { canMd: event.target.checked })
+                          }
+                        />
+                      </div>
+                      <div className="flex justify-end pl-2">
+                        {/* The label slides out on hover, the icon alone is
+                            enough the rest of the time. */}
+                        <button
+                          type="button"
+                          onClick={() => remove(role)}
+                          aria-label={`${name} entfernen`}
+                          className="expand-trigger btn btn-ghost h-8 gap-0 px-2 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <Trash2 aria-hidden />
+                          <span className="expand-label" aria-hidden>
+                            <span className="pl-1.5">Entfernen</span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </Flip>
+            </div>
+          </div>
         </div>
       )}
-      <button
-        type="button"
-        onClick={onAdd}
-        disabled={!canAdd}
-        className="btn btn-ghost btn-sm -ml-2.5 text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800"
-      >
-        <Plus aria-hidden />
-        {singing ? "Gesangsrolle hinzufügen" : "Instrument hinzufügen"}
-      </button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button
+          type="button"
+          onClick={onAdd}
+          disabled={!canAdd}
+          className="btn btn-ghost btn-sm -ml-2.5 text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800"
+        >
+          <Plus aria-hidden />
+          {singing ? "Gesangsrolle hinzufügen" : "Instrument hinzufügen"}
+        </button>
+        {removedRole && (
+          <p
+            key={removedRole.id}
+            role="status"
+            className="flex animate-pop-in items-center gap-1 text-[13px] text-slate-600"
+          >
+            «{displayLabel(removedRole)}» entfernt
+            <button
+              type="button"
+              onClick={onUndoRemove}
+              className="btn btn-ghost btn-sm text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800"
+            >
+              <Undo2 aria-hidden />
+              Rückgängig
+            </button>
+          </p>
+        )}
+      </div>
     </section>
   );
 }

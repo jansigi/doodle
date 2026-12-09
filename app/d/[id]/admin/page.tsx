@@ -49,6 +49,16 @@ import {
   panelId,
   tabId,
 } from "../../../ui";
+import {
+  AnimatedNumber,
+  Flip,
+  Spotlight,
+  Swap,
+  animateOut,
+  inertWhen,
+  useEnterFrom,
+  useMagnetic,
+} from "../../../motion";
 import { DateAdder, DateList } from "../../../date-editor";
 import { LineupEditorDialog } from "../../../lineup-editor";
 import type { AdminParticipant } from "./plan-controls";
@@ -76,6 +86,14 @@ interface AdminResponse {
 
 type AdminTab = "plan" | "stats" | "availability";
 
+const ADMIN_TABS: readonly AdminTab[] = ["plan", "stats", "availability"];
+
+// What the undo toast can take back: a regenerated plan, or a deleted entry
+// together with its place in the list.
+type UndoAction =
+  | { kind: "regenerate"; plan: Plan }
+  | { kind: "delete"; participant: AdminParticipant; index: number };
+
 const TAB_LABELS: Record<AdminTab, string> = {
   plan: "Plan",
   stats: "Einsätze",
@@ -102,11 +120,15 @@ export default function AdminPage() {
   const [editingDates, setEditingDates] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [editingLineup, setEditingLineup] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  const [undoSnapshot, setUndoSnapshot] = useState<{ plan: Plan } | null>(
+  // The id gives every offer its own toast, so the countdown starts over.
+  const [undo, setUndo] = useState<{ id: number; action: UndoAction } | null>(
     null
   );
   const [undoSecondsLeft, setUndoSecondsLeft] = useState(0);
+  const undoCount = useRef(0);
+  const deleting = useRef(new Set<string>());
+  const tabEnter = useEnterFrom(ADMIN_TABS, activeTab);
+  const loginButtonRef = useMagnetic<HTMLButtonElement>();
   // The date shown in the phone views, shared by the plan and the
   // availability so switching tabs keeps it. null until one is picked.
   const [focusDate, setFocusDate] = useState<string | null>(null);
@@ -121,13 +143,12 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  // Counts down the undo window after a plan regeneration; the snapshot is
-  // dropped once it reaches zero so the toast disappears and the overwrite
-  // becomes final.
+  // Counts down the undo window. At zero the offer is dropped, so the toast
+  // disappears and the change becomes final.
   useEffect(() => {
-    if (!undoSnapshot) return;
+    if (!undo) return;
     if (undoSecondsLeft <= 0) {
-      setUndoSnapshot(null);
+      setUndo(null);
       return;
     }
     const timer = setTimeout(
@@ -135,7 +156,21 @@ export default function AdminPage() {
       1000
     );
     return () => clearTimeout(timer);
-  }, [undoSnapshot, undoSecondsLeft]);
+  }, [undo, undoSecondsLeft]);
+
+  function offerUndo(action: UndoAction) {
+    undoCount.current += 1;
+    setUndo({ id: undoCount.current, action });
+    setUndoSecondsLeft(10);
+  }
+
+  // A regeneration cannot be undone once the plan it would bring back no
+  // longer fits the dates or the lineup.
+  function dropRegenerateUndo() {
+    setUndo((current) =>
+      current?.action.kind === "regenerate" ? null : current
+    );
+  }
 
   async function callAdmin(
     action: string,
@@ -173,20 +208,66 @@ export default function AdminPage() {
 
   async function handleRegenerateConfirm() {
     setShowRegenerateConfirm(false);
-    const snapshot = doodle?.plan ? { plan: doodle.plan } : null;
+    const previousPlan = doodle?.plan ?? null;
     const success = await callAdmin("regenerate");
-    if (success && snapshot) {
-      setUndoSnapshot(snapshot);
-      setUndoSecondsLeft(10);
-    }
+    if (success && previousPlan)
+      offerUndo({ kind: "regenerate", plan: previousPlan });
   }
 
-  async function handleUndoRegenerate() {
-    if (!undoSnapshot) return;
-    const { plan: previousPlan } = undoSnapshot;
-    setUndoSnapshot(null);
-    // The hints belonging to the restored plan are derived server-side.
-    await callAdmin("updatePlan", undefined, { plan: previousPlan });
+  function insertParticipant(participant: AdminParticipant, index: number) {
+    setParticipants((current) => {
+      if (current.some((existing) => existing.name === participant.name))
+        return current;
+      const updated = [...current];
+      updated.splice(Math.min(index, updated.length), 0, participant);
+      return updated;
+    });
+  }
+
+  // No confirmation: the entry leaves right away (in whichever view shows
+  // it, the others close the gap) and the toast offers to bring it back.
+  async function handleDelete(participantName: string) {
+    const index = participants.findIndex(
+      (participant) => participant.name === participantName
+    );
+    if (index < 0 || deleting.current.has(participantName)) return;
+    deleting.current.add(participantName);
+    const participant = participants[index];
+    await animateOut(
+      document.querySelectorAll(`[data-entry="${CSS.escape(participantName)}"]`)
+    ).finished;
+    setParticipants((current) =>
+      current.filter((existing) => existing.name !== participantName)
+    );
+    const result = await callAdmin("deleteParticipant", undefined, {
+      participantName,
+    });
+    deleting.current.delete(participantName);
+    // Not deleted after all: back where it was.
+    if (!result) return insertParticipant(participant, index);
+    offerUndo({ kind: "delete", participant, index });
+  }
+
+  async function handleUndo() {
+    if (!undo) return;
+    const { action } = undo;
+    setUndo(null);
+    if (action.kind === "regenerate") {
+      // The hints belonging to the restored plan are derived server-side.
+      await callAdmin("updatePlan", undefined, { plan: action.plan });
+      return;
+    }
+    // Back in its old place right away, the server follows.
+    insertParticipant(action.participant, action.index);
+    const result = await callAdmin("restoreParticipant", undefined, {
+      participant: action.participant,
+    });
+    if (!result)
+      setParticipants((current) =>
+        current.filter(
+          (existing) => existing.name !== action.participant.name
+        )
+      );
   }
 
   // Unsaved edits in the plan survive a change of the dates or the title:
@@ -211,7 +292,7 @@ export default function AdminPage() {
     if (!result) return;
     setEditingDates(false);
     // The undo of a regeneration would bring back the plan of the old dates.
-    setUndoSnapshot(null);
+    dropRegenerateUndo();
     keepPlanEdits(editedPlan, result);
   }
 
@@ -223,7 +304,7 @@ export default function AdminPage() {
     if (!result) return;
     setEditingLineup(false);
     // The undo of a regeneration would bring back a plan of the old lineup.
-    setUndoSnapshot(null);
+    dropRegenerateUndo();
     if (editedPlan && result.doodle.plan)
       setPlan(normalizePlan(editedPlan, result.doodle.config));
   }
@@ -282,6 +363,7 @@ export default function AdminPage() {
             </p>
           )}
           <button
+            ref={loginButtonRef}
             type="submit"
             disabled={busy || !password}
             className="btn btn-primary btn-lg w-full"
@@ -341,6 +423,7 @@ export default function AdminPage() {
           <h1 className="min-w-0 break-words text-2xl font-semibold leading-9 tracking-tight">
             {doodle.title}
           </h1>
+          {/* The label slides out of the pencil when someone points at it. */}
           <button
             type="button"
             onClick={() => {
@@ -349,10 +432,12 @@ export default function AdminPage() {
             }}
             disabled={busy}
             aria-label="Titel ändern"
-            title="Titel ändern"
-            className="btn btn-ghost btn-icon mt-0.5 shrink-0 text-slate-400"
+            className="expand-trigger btn btn-ghost mt-0.5 h-8 shrink-0 gap-0 px-2 text-slate-400 hover:text-slate-700"
           >
             <Pencil aria-hidden />
+            <span className="expand-label" aria-hidden>
+              <span className="pl-1.5 text-[13px]">Titel ändern</span>
+            </span>
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-600 [grid-area:facts]">
@@ -369,11 +454,16 @@ export default function AdminPage() {
           )}
           <span className="flex items-center gap-1.5">
             <Users className="h-4 w-4 text-slate-500" aria-hidden />
-            {plural(participants.length, "Person", "Personen")}
+            <span>
+              <AnimatedNumber value={participants.length} />{" "}
+              {participants.length === 1 ? "Person" : "Personen"}
+            </span>
           </span>
           <EditableFact
             icon={<CalendarDays aria-hidden />}
-            label={plural(doodle.dates.length, "Termin", "Termine")}
+            count={doodle.dates.length}
+            singular="Termin"
+            pluralForm="Termine"
             action="Termine bearbeiten"
             disabled={busy}
             onClick={() => {
@@ -383,7 +473,9 @@ export default function AdminPage() {
           />
           <EditableFact
             icon={<Guitar aria-hidden />}
-            label={plural(doodle.config.roles.length, "Rolle", "Rollen")}
+            count={doodle.config.roles.length}
+            singular="Rolle"
+            pluralForm="Rollen"
             action="Besetzung bearbeiten"
             disabled={busy}
             onClick={() => {
@@ -430,11 +522,13 @@ export default function AdminPage() {
                 disabled={busy}
                 className="btn btn-warning"
               >
-                {busyAction === "regenerate" ? (
-                  <LoaderCircle className="animate-spin" aria-hidden />
-                ) : (
-                  <RotateCcw aria-hidden />
-                )}
+                <Swap
+                  active={busyAction === "regenerate" ? "busy" : "idle"}
+                  items={{
+                    idle: <RotateCcw aria-hidden />,
+                    busy: <LoaderCircle className="animate-spin" aria-hidden />,
+                  }}
+                />
                 Plan neu generieren
               </button>
             </>
@@ -446,14 +540,17 @@ export default function AdminPage() {
               disabled={busy}
               className="btn btn-success hidden animate-pop-in md:inline-flex"
             >
-              {busyAction === "updatePlan" ? (
-                <LoaderCircle className="animate-spin" aria-hidden />
-              ) : (
-                <Check aria-hidden />
-              )}
-              {planChanges.length === 1
-                ? "1 Änderung speichern"
-                : `${planChanges.length} Änderungen speichern`}
+              <Swap
+                active={busyAction === "updatePlan" ? "busy" : "idle"}
+                items={{
+                  idle: <Check aria-hidden />,
+                  busy: <LoaderCircle className="animate-spin" aria-hidden />,
+                }}
+              />
+              <span>
+                <AnimatedNumber value={planChanges.length} />{" "}
+                {planChanges.length === 1 ? "Änderung" : "Änderungen"} speichern
+              </span>
             </button>
           )}
         </div>
@@ -496,7 +593,7 @@ export default function AdminPage() {
           aria-labelledby={tabId("admin", "plan")}
           // Gap instead of space-y: the hints are hidden on phones and must
           // not leave their spacing behind.
-          className="flex flex-col gap-6"
+          className={`flex flex-col gap-6 ${tabEnter}`}
         >
           {doodle.warnings && doodle.warnings.length > 0 && (
             // Phones show the hints at each date instead.
@@ -520,7 +617,12 @@ export default function AdminPage() {
       )}
 
       {plan && activeTab === "stats" && (
-        <div role="tabpanel" id={panelId("admin", "stats")} aria-labelledby={tabId("admin", "stats")}>
+        <div
+          role="tabpanel"
+          id={panelId("admin", "stats")}
+          aria-labelledby={tabId("admin", "stats")}
+          className={tabEnter}
+        >
           <PlanStatistics
             dates={doodle.dates}
             config={doodle.config}
@@ -535,6 +637,7 @@ export default function AdminPage() {
           role="tabpanel"
           id={panelId("admin", "availability")}
           aria-labelledby={tabId("admin", "availability")}
+          className={plan ? tabEnter : ""}
         >
           <AvailabilityMatrix
             plan={plan}
@@ -548,7 +651,7 @@ export default function AdminPage() {
             config={doodle.config}
             participants={participants}
             busy={busy}
-            onDelete={setPendingDelete}
+            onDelete={handleDelete}
           />
         </div>
       )}
@@ -576,26 +679,6 @@ export default function AdminPage() {
           tone="caution"
           onCancel={() => setShowRegenerateConfirm(false)}
           onConfirm={handleRegenerateConfirm}
-        />
-      )}
-
-      {pendingDelete !== null && (
-        <ConfirmDialog
-          title="Eintrag löschen?"
-          description={
-            <>
-              Der Eintrag von «{pendingDelete}» wird gelöscht. Das kann nicht
-              rückgängig gemacht werden.
-            </>
-          }
-          confirmLabel="Eintrag löschen"
-          tone="destructive"
-          onCancel={() => setPendingDelete(null)}
-          onConfirm={() => {
-            const participantName = pendingDelete;
-            setPendingDelete(null);
-            callAdmin("deleteParticipant", undefined, { participantName });
-          }}
         />
       )}
 
@@ -672,10 +755,23 @@ export default function AdminPage() {
         />
       )}
 
-      {undoSnapshot && (
+      {undo && (
         <UndoToast
+          key={undo.id}
+          message={
+            undo.action.kind === "regenerate"
+              ? "Plan wurde neu generiert."
+              : `Eintrag von «${undo.action.participant.name}» gelöscht.`
+          }
+          icon={
+            undo.action.kind === "regenerate" ? (
+              <Check className="h-4 w-4 shrink-0 text-green-400 dark:text-green-700" aria-hidden />
+            ) : (
+              <Trash2 className="h-4 w-4 shrink-0 text-white/60" aria-hidden />
+            )
+          }
           secondsLeft={undoSecondsLeft}
-          onUndo={handleUndoRegenerate}
+          onUndo={handleUndo}
         />
       )}
 
@@ -684,9 +780,9 @@ export default function AdminPage() {
       {planChanges.length > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-bar animate-rise-in border-t border-slate-200 bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:hidden">
           <div className="flex items-center gap-4">
-            <p className="min-w-0 flex-1 text-sm tabular-nums text-slate-600">
+            <p className="min-w-0 flex-1 text-sm text-slate-600">
               <span className="font-medium text-slate-900">
-                {planChanges.length}
+                <AnimatedNumber value={planChanges.length} />
               </span>{" "}
               {planChanges.length === 1
                 ? "ungespeicherte Änderung"
@@ -698,11 +794,13 @@ export default function AdminPage() {
               disabled={busy}
               className="btn btn-success btn-lg"
             >
-              {busyAction === "updatePlan" ? (
-                <LoaderCircle className="animate-spin" aria-hidden />
-              ) : (
-                <Check aria-hidden />
-              )}
+              <Swap
+                active={busyAction === "updatePlan" ? "busy" : "idle"}
+                items={{
+                  idle: <Check aria-hidden />,
+                  busy: <LoaderCircle className="animate-spin" aria-hidden />,
+                }}
+              />
               Speichern
             </button>
           </div>
@@ -716,13 +814,17 @@ export default function AdminPage() {
 // and the small pencil marks it as editable, like the one next to the title.
 function EditableFact({
   icon,
-  label,
+  count,
+  singular,
+  pluralForm,
   action,
   disabled,
   onClick,
 }: {
   icon: React.ReactNode;
-  label: string;
+  count: number;
+  singular: string;
+  pluralForm: string;
   // What clicking does, for the tooltip.
   action: string;
   disabled: boolean;
@@ -734,11 +836,13 @@ function EditableFact({
       onClick={onClick}
       disabled={disabled}
       title={action}
-      aria-label={`${label} bearbeiten`}
+      aria-label={`${plural(count, singular, pluralForm)} bearbeiten`}
       className="group -mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors duration-150 ease-out-quart hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 disabled:pointer-events-none disabled:opacity-50"
     >
       <span className="flex text-slate-500 [&_svg]:h-4 [&_svg]:w-4">{icon}</span>
-      {label}
+      <span aria-hidden>
+        <AnimatedNumber value={count} /> {count === 1 ? singular : pluralForm}
+      </span>
       <Pencil
         className="h-3 w-3 text-slate-400 transition-colors group-hover:text-slate-600"
         aria-hidden
@@ -759,17 +863,26 @@ function CopyLinkButton({ url }: { url: string }) {
       }}
       className="btn btn-secondary"
     >
-      {copied ? (
-        <>
-          <Check className="text-green-700" aria-hidden />
-          Kopiert
-        </>
-      ) : (
-        <>
-          <LinkIcon aria-hidden />
-          Band-Link kopieren
-        </>
-      )}
+      {/* Morphs into the confirmation and back, at the width of the longer
+          label so the button does not jump. */}
+      <Swap
+        kind="content"
+        active={copied ? "copied" : "idle"}
+        items={{
+          idle: (
+            <>
+              <LinkIcon aria-hidden />
+              Band-Link kopieren
+            </>
+          ),
+          copied: (
+            <>
+              <Check className="text-green-700" aria-hidden />
+              Kopiert
+            </>
+          ),
+        }}
+      />
     </button>
   );
 }
@@ -1038,9 +1151,13 @@ function TitleEditorDialog({
 }
 
 function UndoToast({
+  message,
+  icon,
   secondsLeft,
   onUndo,
 }: {
+  message: string;
+  icon: React.ReactNode;
   secondsLeft: number;
   onUndo: () => void;
 }) {
@@ -1053,15 +1170,17 @@ function UndoToast({
           the surfaces, since slate-900 is a text color there. */}
       <div className="relative animate-rise-in overflow-hidden rounded-lg bg-slate-900 text-sm text-white shadow-dialog dark:bg-raised">
         <div className="flex items-center gap-3 py-2.5 pl-4 pr-2.5">
-          <Check className="h-4 w-4 shrink-0 text-green-400 dark:text-green-700" aria-hidden />
-          <span className="flex-1">Plan wurde neu generiert.</span>
+          {icon}
+          <span className="min-w-0 flex-1">{message}</span>
           <button
             type="button"
             onClick={onUndo}
             className="btn btn-sm bg-white/10 text-white hover:bg-white/20 focus-visible:ring-offset-slate-900 dark:focus-visible:ring-offset-raised"
           >
             Rückgängig
-            <span className="tabular-nums text-white/60">{secondsLeft}s</span>
+            <span className="text-white/60">
+              <AnimatedNumber value={secondsLeft} />s
+            </span>
           </button>
         </div>
         {/* Shows the remaining undo window at a glance. */}
@@ -1074,43 +1193,71 @@ function UndoToast({
   );
 }
 
+function WarningItem({ warning }: { warning: string }) {
+  // Hints read "So., 15.11.2026: Bass fehlt".
+  const separator = warning.indexOf(": ");
+  const date = separator > 0 ? warning.slice(0, separator) : "";
+  const message = separator > 0 ? warning.slice(separator + 2) : warning;
+  return (
+    <li className="flex flex-col gap-x-4 px-4 py-2 text-sm sm:flex-row">
+      <span className="shrink-0 font-medium tabular-nums text-amber-950 sm:w-32">
+        {date}
+      </span>
+      <span className="text-amber-900">{message}</span>
+    </li>
+  );
+}
+
+// The first five hints, the rest grows open below them on request.
 function WarningsAccordion({ warnings }: { warnings: string[] }) {
   const [expanded, setExpanded] = useState(false);
-  const visibleWarnings = expanded ? warnings : warnings.slice(0, 5);
-  const hiddenCount = warnings.length - visibleWarnings.length;
+  const rest = warnings.slice(5);
   return (
     <section className="overflow-hidden rounded-lg border border-amber-200 bg-amber-50/60">
       <h2 className="flex items-center gap-2 px-4 py-3 text-sm font-semibold text-amber-950">
         <TriangleAlert className="h-4 w-4 text-amber-700" aria-hidden />
-        {plural(warnings.length, "Hinweis", "Hinweise")}
+        <span>
+          <AnimatedNumber value={warnings.length} />{" "}
+          {warnings.length === 1 ? "Hinweis" : "Hinweise"}
+        </span>
       </h2>
       <ul className="divide-y divide-amber-200/60 border-t border-amber-200/60">
-        {visibleWarnings.map((warning) => {
-          // Hints read "So., 15.11.2026: Bass fehlt".
-          const separator = warning.indexOf(": ");
-          const date = separator > 0 ? warning.slice(0, separator) : "";
-          const message = separator > 0 ? warning.slice(separator + 2) : warning;
-          return (
-            <li
-              key={warning}
-              className="flex flex-col gap-x-4 px-4 py-2 text-sm sm:flex-row"
-            >
-              <span className="shrink-0 font-medium tabular-nums text-amber-950 sm:w-32">
-                {date}
-              </span>
-              <span className="text-amber-900">{message}</span>
-            </li>
-          );
-        })}
+        {warnings.slice(0, 5).map((warning) => (
+          <WarningItem key={warning} warning={warning} />
+        ))}
       </ul>
-      {warnings.length > 5 && (
-        <button
-          type="button"
-          onClick={() => setExpanded(!expanded)}
-          className="w-full border-t border-amber-200/60 px-4 py-2 text-left text-sm font-medium text-amber-900 transition-colors hover:bg-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600/50"
-        >
-          {expanded ? "Weniger anzeigen" : `Alle anzeigen (${hiddenCount} weitere)`}
-        </button>
+      {rest.length > 0 && (
+        <>
+          <div
+            id="more-warnings"
+            className="collapsible"
+            data-open={expanded}
+            {...inertWhen(!expanded)}
+          >
+            <div>
+              <ul className="divide-y divide-amber-200/60 border-t border-amber-200/60">
+                {rest.map((warning) => (
+                  <WarningItem key={warning} warning={warning} />
+                ))}
+              </ul>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpanded(!expanded)}
+            aria-expanded={expanded}
+            aria-controls="more-warnings"
+            className="flex w-full items-center gap-1.5 border-t border-amber-200/60 px-4 py-2 text-left text-sm font-medium text-amber-900 transition-colors hover:bg-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600/50"
+          >
+            {expanded ? "Weniger anzeigen" : `Alle anzeigen (${rest.length} weitere)`}
+            <ChevronDown
+              className={`h-4 w-4 transition-transform duration-200 ease-out-quart ${
+                expanded ? "rotate-180" : ""
+              }`}
+              aria-hidden
+            />
+          </button>
+        </>
       )}
     </section>
   );
@@ -1171,51 +1318,53 @@ function PlanEditor({
       {/* Full-bleed: the plan table uses the entire viewport width so all
           role columns stay visible. */}
       <div className="relative left-1/2 hidden w-screen -translate-x-1/2 px-4 sm:px-6 md:block">
-        <div className="card scroll-x">
-          <table
-            className="w-full border-separate border-spacing-0 text-sm"
-            // Enough room per column for a name with its status dot.
-            style={{ minWidth: `${7 * 16 + columnCount * 156}px` }}
-          >
-            <thead>
-              <tr className="text-left text-xs font-medium text-slate-500">
-                <th className="sticky left-0 z-sticky w-28 border-b border-slate-200 bg-slate-50 px-4 py-2.5 font-medium">
-                  Datum
-                </th>
-                {config.roles.map((role) => (
-                  <th
-                    key={role.id}
-                    className="border-b border-slate-200 bg-slate-50 px-1.5 py-2.5 font-medium"
-                  >
-                    {role.label}
+        <Spotlight>
+          <div className="card scroll-x">
+            <table
+              className="w-full border-separate border-spacing-0 text-sm"
+              // Enough room per column for a name with its status dot.
+              style={{ minWidth: `${7 * 16 + columnCount * 156}px` }}
+            >
+              <thead>
+                <tr className="text-left text-xs font-medium text-slate-500">
+                  <th className="sticky left-0 z-sticky w-28 border-b border-slate-200 bg-slate-50 px-4 py-2.5 font-medium">
+                    Datum
                   </th>
-                ))}
-                {showMd && (
-                  <th className="border-b border-slate-200 bg-slate-50 px-1.5 py-2.5 pr-4 font-medium">
-                    MD
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {dates.map((date) => {
-                const assignment = plan[date];
-                if (!assignment) return null;
-                return (
-                  <PlanRow
-                    key={date}
-                    date={date}
-                    config={config}
-                    showMd={showMd}
-                    assignment={assignment}
-                    participants={participants}
-                    onChange={(updated) => onChange(date, updated)}
-                  />
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                  {config.roles.map((role) => (
+                    <th
+                      key={role.id}
+                      className="border-b border-slate-200 bg-slate-50 px-1.5 py-2.5 font-medium"
+                    >
+                      {role.label}
+                    </th>
+                  ))}
+                  {showMd && (
+                    <th className="border-b border-slate-200 bg-slate-50 px-1.5 py-2.5 pr-4 font-medium">
+                      MD
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {dates.map((date) => {
+                  const assignment = plan[date];
+                  if (!assignment) return null;
+                  return (
+                    <PlanRow
+                      key={date}
+                      date={date}
+                      config={config}
+                      showMd={showMd}
+                      assignment={assignment}
+                      participants={participants}
+                      onChange={(updated) => onChange(date, updated)}
+                    />
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Spotlight>
       </div>
       <p className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600">
         <span className="flex items-center gap-1.5">
@@ -1321,11 +1470,6 @@ function StatsHeaderCell({
   onSort: (column: StatsColumn) => void;
 }) {
   const active = sort.column === column;
-  const SortIcon = active
-    ? sort.ascending
-      ? ChevronUp
-      : ChevronDown
-    : ChevronsUpDown;
   return (
     <th
       scope="col"
@@ -1342,9 +1486,23 @@ function StatsHeaderCell({
         } ${active ? "text-slate-900" : ""}`}
       >
         {label}
-        <SortIcon
-          className={`h-3.5 w-3.5 ${active ? "text-indigo-600" : "text-slate-400"}`}
-          aria-hidden
+        {/* The double chevron turns into one arrow, which flips over when
+            the direction changes. */}
+        <Swap
+          active={active ? "sorted" : "unsorted"}
+          items={{
+            unsorted: (
+              <ChevronsUpDown className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+            ),
+            sorted: (
+              <ChevronUp
+                className={`h-3.5 w-3.5 text-indigo-600 transition-transform duration-200 ease-out-quart ${
+                  sort.ascending ? "" : "rotate-180"
+                }`}
+                aria-hidden
+              />
+            ),
+          }}
         />
       </button>
     </th>
@@ -1413,9 +1571,13 @@ function PlanStatistics({
   return (
     <section className="space-y-3">
       <p className="text-sm tabular-nums text-slate-600">
-        <span className="font-medium text-slate-900">{totalAssignments}</span>{" "}
+        <span className="font-medium text-slate-900">
+          <AnimatedNumber value={totalAssignments} />
+        </span>{" "}
         Einsätze auf{" "}
-        <span className="font-medium text-slate-900">{stats.length}</span>{" "}
+        <span className="font-medium text-slate-900">
+          <AnimatedNumber value={stats.length} />
+        </span>{" "}
         Personen · Median{" "}
         <span className="font-medium text-slate-900">
           {Number.isInteger(medianCount) ? medianCount : medianCount.toFixed(1)}
@@ -1445,7 +1607,11 @@ function PlanStatistics({
             {showMd && <option value="mdCount">MD</option>}
           </select>
         </label>
-        <ul className="card divide-y divide-slate-100">
+        <Flip
+          as="ul"
+          className="card divide-y divide-slate-100"
+          flipKey={sortedStats.map((person) => person.name).join("|")}
+        >
           {sortedStats.map((person) => {
             const breakdown = [
               ...config.roles
@@ -1454,7 +1620,7 @@ function PlanStatistics({
               ...(showMd && person.mdCount > 0 ? [`MD ${person.mdCount}`] : []),
             ];
             return (
-              <li key={person.name} className="px-4 py-3">
+              <li key={person.name} data-flip-id={person.name} className="px-4 py-3">
                 <div className="flex items-center gap-3">
                   <p className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">
                     {person.name}
@@ -1475,11 +1641,11 @@ function PlanStatistics({
                     />
                   </span>
                   <span
-                    className={`w-6 shrink-0 text-right text-sm font-semibold tabular-nums ${
+                    className={`w-6 shrink-0 text-right text-sm font-semibold ${
                       person.dateCount === 0 ? "text-slate-400" : "text-slate-900"
                     }`}
                   >
-                    {person.dateCount}
+                    <AnimatedNumber value={person.dateCount} />
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
@@ -1490,94 +1656,100 @@ function PlanStatistics({
               </li>
             );
           })}
-        </ul>
+        </Flip>
       </div>
-      <div className="card scroll-x hidden md:block">
-        <table className="w-full border-separate border-spacing-0 text-sm">
-          <thead>
-            <tr className="text-left text-xs text-slate-500">
-              <StatsHeaderCell
-                column="name"
-                label="Person"
-                align="left"
-                sort={sort}
-                onSort={toggleSort}
-              />
-              <StatsHeaderCell
-                column="dateCount"
-                label="Einsätze"
-                align="left"
-                sort={sort}
-                onSort={toggleSort}
-              />
-              {config.roles.map((role) => (
+      <Spotlight className="hidden md:block">
+        <div className="card scroll-x">
+          <table className="w-full border-separate border-spacing-0 text-sm">
+            <thead>
+              <tr className="text-left text-xs text-slate-500">
                 <StatsHeaderCell
-                  key={role.id}
-                  column={`role:${role.id}`}
-                  label={role.label}
-                  align="center"
+                  column="name"
+                  label="Person"
+                  align="left"
                   sort={sort}
                   onSort={toggleSort}
                 />
-              ))}
-              {showMd && (
                 <StatsHeaderCell
-                  column="mdCount"
-                  label="MD"
-                  align="center"
+                  column="dateCount"
+                  label="Einsätze"
+                  align="left"
                   sort={sort}
                   onSort={toggleSort}
                 />
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {sortedStats.map((person) => (
-              <tr key={person.name} className="group">
-                <td className="whitespace-nowrap border-b border-slate-100 py-2 pl-4 pr-3 font-medium text-slate-900 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
-                  {person.name}
-                  {person.isGuest && (
-                    <span className="badge badge-neutral ml-1.5">Gast</span>
-                  )}
-                </td>
-                <td className="border-b border-slate-100 px-3 py-2 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className={`w-5 text-right font-semibold tabular-nums ${
-                        person.dateCount === 0
-                          ? "text-slate-400"
-                          : "text-slate-900"
-                      }`}
-                    >
-                      {person.dateCount}
-                    </span>
-                    {/* Bar makes an unfair distribution visible at a glance. */}
-                    <span className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
-                      <span
-                        className="block h-full rounded-full bg-indigo-500 transition-[width] duration-300 ease-out-quart"
-                        style={{
-                          width: `${
-                            maxDateCount === 0
-                              ? 0
-                              : (person.dateCount / maxDateCount) * 100
-                          }%`,
-                        }}
-                      />
-                    </span>
-                  </div>
-                </td>
                 {config.roles.map((role) => (
-                  <StatCountCell
+                  <StatsHeaderCell
                     key={role.id}
-                    count={person.roleCounts[role.id] ?? 0}
+                    column={`role:${role.id}`}
+                    label={role.label}
+                    align="center"
+                    sort={sort}
+                    onSort={toggleSort}
                   />
                 ))}
-                {showMd && <StatCountCell count={person.mdCount} />}
+                {showMd && (
+                  <StatsHeaderCell
+                    column="mdCount"
+                    label="MD"
+                    align="center"
+                    sort={sort}
+                    onSort={toggleSort}
+                  />
+                )}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            {/* Re-sorting lets every row travel to its new place. */}
+            <Flip
+              as="tbody"
+              flipKey={sortedStats.map((person) => person.name).join("|")}
+            >
+              {sortedStats.map((person) => (
+                <tr key={person.name} data-flip-id={person.name} className="group">
+                  <td className="whitespace-nowrap border-b border-slate-100 py-2 pl-4 pr-3 font-medium text-slate-900 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+                    {person.name}
+                    {person.isGuest && (
+                      <span className="badge badge-neutral ml-1.5">Gast</span>
+                    )}
+                  </td>
+                  <td className="border-b border-slate-100 px-3 py-2 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`w-5 text-right font-semibold ${
+                          person.dateCount === 0
+                            ? "text-slate-400"
+                            : "text-slate-900"
+                        }`}
+                      >
+                        <AnimatedNumber value={person.dateCount} />
+                      </span>
+                      {/* Bar makes an unfair distribution visible at a glance. */}
+                      <span className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
+                        <span
+                          className="block h-full rounded-full bg-indigo-500 transition-[width] duration-300 ease-out-quart"
+                          style={{
+                            width: `${
+                              maxDateCount === 0
+                                ? 0
+                                : (person.dateCount / maxDateCount) * 100
+                            }%`,
+                          }}
+                        />
+                      </span>
+                    </div>
+                  </td>
+                  {config.roles.map((role) => (
+                    <StatCountCell
+                      key={role.id}
+                      count={person.roleCounts[role.id] ?? 0}
+                    />
+                  ))}
+                  {showMd && <StatCountCell count={person.mdCount} />}
+                </tr>
+              ))}
+            </Flip>
+          </table>
+        </div>
+      </Spotlight>
       {extraSlotLabels.length > 0 && (
         <p className="text-xs leading-relaxed text-slate-600">
           «Einsätze» zählt Termine, nicht Slots: {extraSlotLabels.join(" und ")}{" "}
@@ -1600,7 +1772,9 @@ function StatCountCell({ count }: { count: number }) {
           <span className="sr-only">0</span>
         </>
       ) : (
-        <span className="font-medium text-slate-900">{count}</span>
+        <span className="font-medium text-slate-900">
+          <AnimatedNumber value={count} />
+        </span>
       )}
     </td>
   );
@@ -1651,13 +1825,20 @@ function DownloadMenu({
         aria-expanded={open}
         className="btn btn-secondary btn-sm"
       >
-        {busy ? (
-          <LoaderCircle className="animate-spin" aria-hidden />
-        ) : (
-          <Download aria-hidden />
-        )}
+        <Swap
+          active={busy ? "busy" : "idle"}
+          items={{
+            idle: <Download aria-hidden />,
+            busy: <LoaderCircle className="animate-spin" aria-hidden />,
+          }}
+        />
         {busy ? "Datei wird erstellt…" : "Herunterladen"}
-        <ChevronDown className="-mr-0.5 text-slate-400" aria-hidden />
+        <ChevronDown
+          className={`-mr-0.5 text-slate-400 transition-transform duration-200 ease-out-quart ${
+            open ? "rotate-180" : ""
+          }`}
+          aria-hidden
+        />
       </button>
       {open && (
         <div
@@ -1740,7 +1921,8 @@ function AvailabilityMatrix({
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-slate-600">
-          {plural(participants.length, "Person", "Personen")} ·{" "}
+          <AnimatedNumber value={participants.length} />{" "}
+          {participants.length === 1 ? "Person" : "Personen"} ·{" "}
           {plural(dates.length, "Termin", "Termine")}
         </p>
         <DownloadMenu busy={exporting} onSelect={handleDownload} />
@@ -1763,99 +1945,109 @@ function AvailabilityMatrix({
           />
         </div>
       )}
-      <div className="card scroll-x hidden md:block">
-        <table className="w-full border-separate border-spacing-0 text-sm">
-          <thead>
-            <tr className="text-left text-xs font-medium text-slate-500">
-              <th className="sticky left-0 z-sticky min-w-[13rem] border-b border-slate-200 bg-slate-50 py-2 pl-4 pr-3 font-medium">
-                Person
-              </th>
-              {dates.map((date) => {
-                const dateObject = new Date(date + "T00:00:00");
-                return (
-                  <th
-                    key={date}
-                    className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-1.5 py-2 text-center font-medium"
-                  >
-                    <span className="block text-[11px] text-slate-500">
-                      {dateObject.toLocaleDateString("de-CH", { weekday: "short" })}
-                    </span>
-                    <span className="tabular-nums text-slate-700">
-                      {dateObject.toLocaleDateString("de-CH", {
-                        day: "2-digit",
-                        month: "2-digit",
-                      })}
-                    </span>
-                  </th>
-                );
-              })}
-              <th className="border-b border-slate-200 bg-slate-50 py-2 pl-3 pr-4 text-right font-medium">
-                <span className="sr-only">Aktionen</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {participants.map((participant) => (
-              <tr key={participant.name} className="group">
-                <td className="sticky left-0 z-sticky border-b border-slate-100 bg-surface py-2 pl-4 pr-3 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="whitespace-nowrap font-medium text-slate-900">
-                      {participant.name}
-                    </span>
-                    {participant.can_md && (
-                      <span className="badge badge-indigo">MD</span>
-                    )}
-                    {participant.max_per_month != null && (
-                      <span className="badge badge-neutral">
-                        max. {participant.max_per_month}×/Mt.
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 max-w-[16rem] truncate text-xs text-slate-500">
-                    {participant.roles
-                      .map((role) => roleLabel(config, role))
-                      .join(", ")}
-                  </p>
-                </td>
-                {dates.map((date) => (
-                  <td
-                    key={date}
-                    className="border-b border-slate-100 px-1.5 py-2 text-center transition-colors group-last:border-b-0 group-hover:bg-slate-50"
-                  >
-                    <AvailabilityMark value={participant.availability[date]} />
-                  </td>
-                ))}
-                <td className="whitespace-nowrap border-b border-slate-100 py-2 pl-3 pr-3 text-right transition-colors group-last:border-b-0 group-hover:bg-slate-50">
-                  {/* Editing happens on the participant page - only possible
-                      while the doodle is still open. */}
-                  {status === "open" && (
-                    <a
-                      href={`/d/${doodleId}?name=${encodeURIComponent(participant.name)}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label={`${participant.name} bearbeiten`}
-                      title="Bearbeiten"
-                      className="btn btn-ghost btn-icon"
+      <Spotlight className="hidden md:block">
+        <div className="card scroll-x">
+          <table className="w-full border-separate border-spacing-0 text-sm">
+            <thead>
+              <tr className="text-left text-xs font-medium text-slate-500">
+                <th className="sticky left-0 z-sticky min-w-[13rem] border-b border-slate-200 bg-slate-50 py-2 pl-4 pr-3 font-medium">
+                  Person
+                </th>
+                {dates.map((date) => {
+                  const dateObject = new Date(date + "T00:00:00");
+                  return (
+                    <th
+                      key={date}
+                      className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-1.5 py-2 text-center font-medium"
                     >
-                      <Pencil aria-hidden />
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onDelete(participant.name)}
-                    disabled={busy}
-                    aria-label={`${participant.name} löschen`}
-                    title="Löschen"
-                    className="btn btn-ghost btn-icon hover:bg-red-50 hover:text-red-700"
-                  >
-                    <Trash2 aria-hidden />
-                  </button>
-                </td>
+                      <span className="block text-[11px] text-slate-500">
+                        {dateObject.toLocaleDateString("de-CH", { weekday: "short" })}
+                      </span>
+                      <span className="tabular-nums text-slate-700">
+                        {dateObject.toLocaleDateString("de-CH", {
+                          day: "2-digit",
+                          month: "2-digit",
+                        })}
+                      </span>
+                    </th>
+                  );
+                })}
+                <th className="border-b border-slate-200 bg-slate-50 py-2 pl-3 pr-4 text-right font-medium">
+                  <span className="sr-only">Aktionen</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <Flip
+              as="tbody"
+              flipKey={participants.map((participant) => participant.name).join("|")}
+            >
+              {participants.map((participant) => (
+                <tr
+                  key={participant.name}
+                  data-flip-id={participant.name}
+                  data-entry={participant.name}
+                  className="group"
+                >
+                  <td className="sticky left-0 z-sticky border-b border-slate-100 bg-surface py-2 pl-4 pr-3 transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="whitespace-nowrap font-medium text-slate-900">
+                        {participant.name}
+                      </span>
+                      {participant.can_md && (
+                        <span className="badge badge-indigo">MD</span>
+                      )}
+                      {participant.max_per_month != null && (
+                        <span className="badge badge-neutral">
+                          max. {participant.max_per_month}×/Mt.
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 max-w-[16rem] truncate text-xs text-slate-500">
+                      {participant.roles
+                        .map((role) => roleLabel(config, role))
+                        .join(", ")}
+                    </p>
+                  </td>
+                  {dates.map((date) => (
+                    <td
+                      key={date}
+                      className="border-b border-slate-100 px-1.5 py-2 text-center transition-colors group-last:border-b-0 group-hover:bg-slate-50"
+                    >
+                      <AvailabilityMark value={participant.availability[date]} />
+                    </td>
+                  ))}
+                  <td className="whitespace-nowrap border-b border-slate-100 py-2 pl-3 pr-3 text-right transition-colors group-last:border-b-0 group-hover:bg-slate-50">
+                    {/* Editing happens on the participant page - only possible
+                        while the doodle is still open. */}
+                    {status === "open" && (
+                      <a
+                        href={`/d/${doodleId}?name=${encodeURIComponent(participant.name)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`${participant.name} bearbeiten`}
+                        title="Bearbeiten"
+                        className="btn btn-ghost btn-icon"
+                      >
+                        <Pencil aria-hidden />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDelete(participant.name)}
+                      disabled={busy}
+                      aria-label={`${participant.name} löschen`}
+                      title="Löschen"
+                      className="btn btn-ghost btn-icon hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 aria-hidden />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </Flip>
+          </table>
+        </div>
+      </Spotlight>
     </section>
   );
 }

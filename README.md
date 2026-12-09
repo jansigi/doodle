@@ -10,7 +10,8 @@ manuell angepasst und als PDF exportiert werden kann.
 - **Doodle erstellen:** Titel, Daten der Celebrations, Admin-Passwort
 - **Besetzung konfigurierbar:** Standard ist 1 Worship Leader, 4 Vocals,
   1 Bass, 1-2 E-Gitarre, 0-1 A-Gitarre, 1 Drums, 1 Keys. Über «Bearbeiten»
-  lassen sich Rollen umbenennen, hinzufügen und entfernen, die Anzahl pro
+  lassen sich Rollen umbenennen, per Ziehen umsortieren, hinzufügen und
+  entfernen (mit Rückgängig), die Anzahl pro
   Celebration (Mindest- und Höchstanzahl) festlegen und bestimmen, welche
   Rollen MD sein können. Unter «Kombinationen» wird pro Rollenpaar
   festgelegt, was dieselbe Person am gleichen Termin zusammen übernehmen
