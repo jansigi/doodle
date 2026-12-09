@@ -15,6 +15,7 @@ import { DEFAULT_LINEUP } from "@/lib/roles";
 import { DateAdder, DateList } from "./date-editor";
 import { LineupEditorDialog, LineupSummary } from "./lineup-editor";
 import { FormSection } from "./ui";
+import { Swap, useMagnetic } from "./motion";
 
 export default function CreateDoodlePage() {
   const [title, setTitle] = useState("");
@@ -25,6 +26,7 @@ export default function CreateDoodlePage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const createButtonRef = useMagnetic<HTMLButtonElement>();
 
   function addDates(added: string[]) {
     setDates((current) => [...new Set([...current, ...added])].sort());
@@ -132,8 +134,9 @@ export default function CreateDoodlePage() {
         <DateAdder onAdd={addDates} />
         <DateList
           dates={dates}
+          // Runs after the chip has left, so it filters the latest list.
           onRemove={(date) =>
-            setDates(dates.filter((existing) => existing !== date))
+            setDates((current) => current.filter((existing) => existing !== date))
           }
         />
       </FormSection>
@@ -160,22 +163,30 @@ export default function CreateDoodlePage() {
           </p>
         )}
         <button
+          ref={createButtonRef}
           type="button"
           onClick={createDoodle}
           disabled={submitting}
           className="btn btn-primary btn-lg w-full sm:w-auto"
         >
-          {submitting ? (
-            <>
-              <LoaderCircle className="animate-spin" aria-hidden />
-              Wird erstellt…
-            </>
-          ) : (
-            <>
-              Doodle erstellen
-              <ArrowRight aria-hidden />
-            </>
-          )}
+          <Swap
+            kind="content"
+            active={submitting ? "busy" : "idle"}
+            items={{
+              idle: (
+                <>
+                  Doodle erstellen
+                  <ArrowRight aria-hidden />
+                </>
+              ),
+              busy: (
+                <>
+                  <LoaderCircle className="animate-spin" aria-hidden />
+                  Wird erstellt…
+                </>
+              ),
+            }}
+          />
         </button>
       </div>
 
@@ -237,17 +248,24 @@ function LinkBox({
           }}
           className="btn btn-secondary w-28"
         >
-          {copied ? (
-            <>
-              <Check className="text-green-700" aria-hidden />
-              Kopiert
-            </>
-          ) : (
-            <>
-              <Copy aria-hidden />
-              Kopieren
-            </>
-          )}
+          <Swap
+            kind="content"
+            active={copied ? "copied" : "idle"}
+            items={{
+              idle: (
+                <>
+                  <Copy aria-hidden />
+                  Kopieren
+                </>
+              ),
+              copied: (
+                <>
+                  <Check className="text-green-700" aria-hidden />
+                  Kopiert
+                </>
+              ),
+            }}
+          />
         </button>
       </div>
     </div>

@@ -75,6 +75,10 @@
     --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.03);
     --shadow-popover: 0 0 0 1px rgb(15 23 42 / 0.06), 0 10px 24px -8px rgb(15 23 42 / 0.18);
     --shadow-dialog: 0 0 0 1px rgb(15 23 42 / 0.06), 0 24px 48px -12px rgb(15 23 42 / 0.3);
+
+    /* Ease-out-quart, the curve of every transition (also in app/motion.tsx
+       and tailwind.config.ts). */
+    --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
   }
 
   /* A cool, near-neutral dark: the page is the darkest layer, cards and
@@ -155,6 +159,22 @@
   .theme-switching *::after {
     transition: none !important;
   }
+  /* Except the thumb of the theme switch itself, which still slides over to
+     the option that was clicked. */
+  .theme-switching .motion-indicator {
+    transition-property: transform, width, height !important;
+    transition-duration: 250ms !important;
+  }
+
+  /* The scrollbar is always there, also on a page or tab too short to
+     scroll, so the content does not shift sideways when switching between
+     them. An empty track instead of a reserved gap, which would show as a
+     strip of background next to the header. Dialogs lock the scrolling
+     without removing it (see Dialog in app/ui.tsx). Overlay scrollbars
+     (phones, macOS by default) take no room and are not affected. */
+  html {
+    overflow-y: scroll;
+  }
 
   body {
     @apply bg-canvas font-sans text-slate-900 antialiased;
@@ -178,7 +198,22 @@
    there: a shade that lightens on hover and still keeps 4.5:1. */
 @layer components {
   .btn {
-    @apply inline-flex h-9 shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 active:translate-y-px disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex h-9 shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50;
+    /* `scale` is the press, `translate` the lean of a magnetic button (see
+       app/motion.tsx). Both trail a little longer than the colors. */
+    transition:
+      color 150ms var(--ease-out),
+      background-color 150ms var(--ease-out),
+      border-color 150ms var(--ease-out),
+      box-shadow 150ms var(--ease-out),
+      scale 220ms var(--ease-out),
+      translate 300ms var(--ease-out);
+  }
+  /* Pressed buttons give way a little and spring back on release: quick
+     down, a touch slower up. */
+  .btn:active {
+    scale: 0.97;
+    transition-duration: 150ms, 150ms, 150ms, 150ms, 80ms, 300ms;
   }
   /* :where keeps this a default: a size class on the icon still wins. */
   .btn :where(svg) {
@@ -274,8 +309,122 @@
     @apply rounded-sm font-medium text-indigo-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60;
   }
 
+  /* A soft band of light sweeps across while loading. It is laid out
+     against the viewport (fixed attachment), so one band passes over all
+     blocks of a page together instead of each block running its own.
+     Browsers without fixed backgrounds (iOS) sweep each block on its own.
+     With reduced motion the band stays out of sight. */
   .skeleton {
-    @apply rounded-md bg-slate-200/70 motion-safe:animate-pulse;
+    @apply rounded-md bg-slate-200/70;
+    background-image: linear-gradient(
+      100deg,
+      transparent 35%,
+      rgb(255 255 255 / 0.6) 50%,
+      transparent 65%
+    );
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+    background-size: 100vw 100%;
+    background-position: -100vw 0;
+    animation: skeleton-sweep 2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+  .dark .skeleton {
+    background-image: linear-gradient(
+      100deg,
+      transparent 35%,
+      rgb(255 255 255 / 0.06) 50%,
+      transparent 65%
+    );
+  }
+
+
+  /* Morphing icons (the Swap component): every variant sits in the same
+     grid cell, the inactive ones shrunk, blurred and transparent. */
+  .swap {
+    display: inline-grid;
+    place-items: center;
+  }
+  .swap > * {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    transition:
+      opacity 200ms var(--ease-out),
+      scale 200ms var(--ease-out),
+      filter 200ms var(--ease-out);
+  }
+  .swap > [data-active="false"] {
+    opacity: 0;
+    scale: 0.5;
+    filter: blur(2px);
+    pointer-events: none;
+  }
+  /* A whole icon with its label morphs with less shrinking. */
+  .swap-content > [data-active="false"] {
+    scale: 0.9;
+    filter: blur(3px);
+  }
+
+  /* A label that slides out of an icon button when someone needs it:
+     on hover with a mouse, or on keyboard focus. */
+  .expand-label {
+    display: grid;
+    grid-template-columns: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-columns 220ms var(--ease-out),
+      opacity 160ms var(--ease-out);
+  }
+  .expand-label > * {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .expand-trigger:focus-visible .expand-label {
+    grid-template-columns: 1fr;
+    opacity: 1;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .expand-trigger:hover .expand-label {
+      grid-template-columns: 1fr;
+      opacity: 1;
+    }
+  }
+
+  /* Content that grows open from where it is, pushing what follows down
+     instead of popping in. Interruptible: a second click reverses it. The
+     single child must not have padding or borders (they would stay when
+     closed), so those go on an element inside it. */
+  .collapsible {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 280ms var(--ease-out);
+  }
+  .collapsible[data-open="true"] {
+    grid-template-rows: 1fr;
+  }
+  .collapsible > * {
+    min-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 200ms var(--ease-out);
+  }
+  .collapsible[data-open="true"] > * {
+    opacity: 1;
+  }
+
+  /* A strike-through that draws itself across the text. */
+  .strike {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-position: 0 55%;
+    background-repeat: no-repeat;
+    background-size: 0% 1px;
+    transition: background-size 240ms var(--ease-out);
+  }
+  .strike[data-struck="true"] {
+    background-size: 100% 1px;
   }
 }
 
@@ -287,5 +436,22 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes skeleton-sweep {
+  from {
+    background-position: -100vw 0;
+  }
+  /* The rest of the cycle is a short pause before the next sweep. */
+  70%,
+  to {
+    background-position: 100vw 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
   }
 }

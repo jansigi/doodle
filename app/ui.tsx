@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Check, X } from "lucide-react";
+import { X } from "lucide-react";
+import { AnimatedNumber, useIndicator } from "./motion";
 
 const DIALOG_WIDTHS = {
   sm: "max-w-md",
@@ -11,6 +12,38 @@ const DIALOG_WIDTHS = {
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// Stops the page behind an open dialog from scrolling. The body is pinned
+// in place at its scroll position instead of being set to overflow hidden:
+// that would remove the always visible scrollbar (see globals.css) and
+// shift the page sideways. Counted, so a dialog opened from a dialog does
+// not unlock the page when it closes.
+let scrollLocks = 0;
+let lockedScrollY = 0;
+
+function lockPageScroll() {
+  scrollLocks += 1;
+  if (scrollLocks > 1) return;
+  lockedScrollY = window.scrollY;
+  Object.assign(document.body.style, {
+    position: "fixed",
+    top: `-${lockedScrollY}px`,
+    left: "0",
+    right: "0",
+  });
+}
+
+function unlockPageScroll() {
+  scrollLocks -= 1;
+  if (scrollLocks > 0) return;
+  Object.assign(document.body.style, {
+    position: "",
+    top: "",
+    left: "",
+    right: "",
+  });
+  window.scrollTo(0, lockedScrollY);
+}
 
 // One modal shell for every dialog: backdrop, entrance motion, Escape,
 // focus kept inside while open and handed back to the trigger afterwards.
@@ -37,8 +70,7 @@ export function Dialog({
     const panel = panelRef.current;
     // Autofocus inside the dialog wins, otherwise the panel itself.
     if (panel && !panel.contains(document.activeElement)) panel.focus();
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockPageScroll();
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -62,8 +94,8 @@ export function Dialog({
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus?.();
+      unlockPageScroll();
+      previouslyFocused?.focus?.({ preventScroll: true });
     };
   }, []);
 
@@ -258,7 +290,7 @@ export function FormSection({
 }
 
 // A pill that is either on or off, with a check mark as the second cue
-// next to the color.
+// next to the color. The check draws itself when switched on.
 export function ToggleChip({
   pressed,
   size = "md",
@@ -275,7 +307,7 @@ export function ToggleChip({
       type="button"
       aria-pressed={pressed}
       onClick={onClick}
-      className={`inline-flex items-center gap-2 rounded-lg border font-medium transition-[color,background-color,border-color,box-shadow] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 active:translate-y-px ${
+      className={`inline-flex items-center gap-2 rounded-lg border font-medium transition-[color,background-color,border-color,box-shadow,scale] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 active:[scale:0.97] ${
         size === "md"
           ? "h-11 px-3.5 text-sm sm:h-10"
           : "h-9 px-3 text-[13px]"
@@ -286,12 +318,34 @@ export function ToggleChip({
       }`}
     >
       <span
-        className={`grid h-4 w-4 shrink-0 place-items-center rounded-full transition-colors duration-150 ${
-          pressed ? "bg-indigo-600 text-white" : "border border-slate-300"
+        className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border transition-colors duration-150 ${
+          pressed
+            ? "border-indigo-600 bg-indigo-600 text-white"
+            : "border-slate-300"
         }`}
         aria-hidden
       >
-        {pressed && <Check className="h-3 w-3" strokeWidth={3} />}
+        {/* The path of lucide's check, normalized to length 1 so the dash
+            offset draws it from start to end. */}
+        <svg
+          viewBox="0 0 24 24"
+          className="h-3 w-3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path
+            d="M20 6 9 17l-5-5"
+            pathLength={1}
+            strokeDasharray={1}
+            className={`transition-[stroke-dashoffset] ease-out-quart ${
+              pressed ? "duration-200" : "duration-100"
+            }`}
+            style={{ strokeDashoffset: pressed ? 0 : 1 }}
+          />
+        </svg>
       </span>
       {children}
     </button>
@@ -307,6 +361,7 @@ export function panelId(prefix: string, tab: string): string {
 }
 
 // Underlined tabs with an optional count, switchable with the arrow keys.
+// The underline slides over to the tab that was picked.
 export function TabBar<T extends string>({
   tabs,
   active,
@@ -331,14 +386,25 @@ export function TabBar<T extends string>({
     document.getElementById(tabId(idPrefix, next))?.focus();
   }
 
+  const { containerRef, indicatorRef } = useIndicator<HTMLDivElement>(
+    active,
+    "underline"
+  );
+
   return (
     <div className="border-b border-slate-200">
       <div
+        ref={containerRef}
         role="tablist"
         aria-label={label}
         onKeyDown={handleKeyDown}
         className="scroll-x -mb-px flex gap-6"
       >
+        <span
+          ref={indicatorRef}
+          aria-hidden
+          className="motion-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-indigo-600 opacity-0 transition-[transform,width,opacity] duration-[250ms] ease-out-quart"
+        />
         {tabs.map((tab) => {
           const selected = tab.id === active;
           return (
@@ -350,23 +416,22 @@ export function TabBar<T extends string>({
               aria-selected={selected}
               aria-controls={panelId(idPrefix, tab.id)}
               tabIndex={selected ? 0 : -1}
+              data-indicator-key={tab.id}
               onClick={() => onSelect(tab.id)}
-              className={`flex items-center gap-2 whitespace-nowrap border-b-2 py-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
-                selected
-                  ? "border-indigo-600 text-slate-900"
-                  : "border-transparent text-slate-500 hover:text-slate-800"
+              className={`flex items-center gap-2 whitespace-nowrap border-b-2 border-transparent py-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
+                selected ? "text-slate-900" : "text-slate-500 hover:text-slate-800"
               }`}
             >
               {tab.label}
               {tab.count !== undefined && (
                 <span
-                  className={`rounded-full px-1.5 text-xs tabular-nums ${
+                  className={`overflow-hidden rounded-full px-1.5 text-xs transition-colors duration-150 ${
                     selected
                       ? "bg-indigo-50 text-indigo-700"
                       : "bg-slate-100 text-slate-600"
                   }`}
                 >
-                  {tab.count}
+                  <AnimatedNumber value={tab.count} />
                 </span>
               )}
             </button>

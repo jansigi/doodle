@@ -94,6 +94,16 @@ const config: Config = {
           from: { transform: "scaleX(1)" },
           to: { transform: "scaleX(0)" },
         },
+        // A changed number rolls in: from below when it grew, from above
+        // when it shrank (see AnimatedNumber in app/motion.tsx).
+        "number-up": {
+          from: { opacity: "0", transform: "translateY(0.45em)" },
+          to: { opacity: "1", transform: "none" },
+        },
+        "number-down": {
+          from: { opacity: "0", transform: "translateY(-0.45em)" },
+          to: { opacity: "1", transform: "none" },
+        },
       },
       animation: {
         "fade-in": `fade-in 160ms ${easeOut}`,
@@ -102,8 +112,10 @@ const config: Config = {
         "rise-in": `rise-in 240ms ${easeOut}`,
         "enter-from-right": `enter-from-right 200ms ${easeOut}`,
         "enter-from-left": `enter-from-left 200ms ${easeOut}`,
-        // The undo window of the regenerate toast.
+        // The undo window of the undo toast.
         countdown: "countdown 10s linear forwards",
+        "number-up": `number-up 220ms ${easeOut}`,
+        "number-down": `number-down 220ms ${easeOut}`,
       },
     },
   },

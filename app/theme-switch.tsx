@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { handleRadioKeys } from "./ui";
+import { useIndicator } from "./motion";
 
 type ThemePreference = "system" | "light" | "dark";
 
@@ -76,15 +77,24 @@ export function ThemeSwitch() {
     applyTheme(value);
   }
 
+  const { containerRef, indicatorRef } = useIndicator<HTMLDivElement>(preference);
+
   return (
     <div
+      ref={containerRef}
       role="radiogroup"
       aria-label="Darstellung"
-      className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5"
+      className="relative inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5"
       onKeyDown={(event) =>
         handleRadioKeys(event, VALUES, preference ?? undefined, select)
       }
     >
+      {/* The thumb behind the selected option, sliding between them. */}
+      <span
+        ref={indicatorRef}
+        aria-hidden
+        className="motion-indicator absolute left-0 top-0 rounded-md bg-raised opacity-0 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)] transition-[transform,width,height,opacity] duration-[250ms] ease-out-quart dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
+      />
       {OPTIONS.map((option) => {
         const selected = preference === option.value;
         // Before mounting, the system option is the tab stop.
@@ -98,11 +108,10 @@ export function ThemeSwitch() {
             aria-label={option.label}
             title={option.label}
             tabIndex={tabStop ? 0 : -1}
+            data-indicator-key={option.value}
             onClick={() => select(option.value)}
-            className={`grid h-7 w-7 place-items-center rounded-md transition-[color,background-color,box-shadow] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 [&_svg]:h-3.5 [&_svg]:w-3.5 ${
-              selected
-                ? "bg-raised text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.08),0_0_0_1px_rgb(15_23_42/0.04)] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
-                : "text-slate-500 hover:text-slate-900"
+            className={`relative grid h-7 w-7 place-items-center rounded-md transition-[color,scale] duration-150 ease-out-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:[scale:0.92] [&_svg]:h-3.5 [&_svg]:w-3.5 ${
+              selected ? "text-slate-900" : "text-slate-500 hover:text-slate-900"
             }`}
           >
             {option.icon}
