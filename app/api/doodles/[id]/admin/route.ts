@@ -161,7 +161,8 @@ export async function POST(
     const { plan, warnings } = generatePlan(
       dates,
       participants,
-      config
+      config,
+      params.id
     );
     updates.plan = plan;
     updates.warnings = warnings;
@@ -182,7 +183,8 @@ export async function POST(
       const { plan, warnings } = generatePlan(
         dates,
         participants,
-        config
+        config,
+        params.id
       );
       updates.plan = plan;
       updates.warnings = warnings;
