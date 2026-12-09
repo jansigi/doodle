@@ -25,7 +25,11 @@ manuell angepasst und als PDF exportiert werden kann.
 - **Automatischer Plan** beim Schliessen nach der konfigurierten Besetzung,
   inklusive MD (Tag auf einer der eingeteilten Personen)
 - **Fairness:** Alle spielen ähnlich oft, möglichst nicht zwei Wochen
-  hintereinander; «Vielleicht» wird nur genutzt wenn nötig
+  hintereinander; «Vielleicht» wird nur genutzt wenn nötig. Wer singt und
+  ein Instrument spielt, kommt bei beidem ähnlich oft zum Zug (nicht genau
+  halbe-halbe, denn wer nur ein Instrument spielt, behält den Grossteil
+  davon). Bei Gleichstand kommt zum Zug, wer länger nicht gespielt hat,
+  sonst entscheidet ein fixes Los pro Termin (nie das Alphabet)
 - **Zusatzplätze nur mit «Ja»:** Plätze über dem Minimum (z.B. die 2.
   E-Gitarre) bekommen nur Leute, die «Ja» gesagt haben. Steht in der Rolle
   schon jemand mit «Vielleicht», übernimmt das «Ja» dessen Platz, denn dann

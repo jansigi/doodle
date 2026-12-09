@@ -6,7 +6,12 @@ import type {
   RoleConfig,
 } from "./types";
 import { emptyDateAssignment } from "./types";
-import { formatDateGerman, mdEnabled, rolesCombinable } from "./roles";
+import {
+  findRole,
+  formatDateGerman,
+  mdEnabled,
+  rolesCombinable,
+} from "./roles";
 
 interface PlannerState {
   assignmentCounts: Map<string, number>;
@@ -14,7 +19,18 @@ interface PlannerState {
   mdCounts: Map<string, number>;
   // name -> month ("2026-09") -> assignments in that month
   monthlyAssignmentCounts: Map<string, Map<string, number>>;
+  // name -> singing slots minus instrument slots so far, see sideLean.
+  sideBalance: Map<string, number>;
+  // Seed of the tie lottery, see tieRank.
+  seed: string;
 }
+
+// How strongly someone who sings and plays is steered toward the side they
+// did less often. At 3, being 4 slots ahead on one side outweighs one
+// assignment more than someone else, so a drummer who also sings still
+// drums noticeably more often, but the people who only drum keep most of
+// the drums.
+const SIDE_BALANCE_WEIGHT = 3;
 
 function monthOf(date: string): string {
   return date.slice(0, 7);
@@ -82,8 +98,45 @@ function canAlsoTake(
     .every(([heldRole]) => rolesCombinable(config, heldRole, role));
 }
 
+// Whether someone can both sing and play an instrument. A role that is only
+// played together with another one (the acoustic guitar to the own singing)
+// never stands alone, so it counts for neither side.
+function singsAndPlays(participant: Participant, config: LineupConfig): boolean {
+  const sides = new Set(
+    participant.roles
+      .map((roleId) => findRole(config, roleId))
+      .filter(
+        (role): role is RoleConfig => role !== undefined && !role.onlyCombined
+      )
+      .map((role) => role.singing)
+  );
+  return sides.size === 2;
+}
+
+// +1 for a singing slot, -1 for an instrument slot, 0 for a role that is
+// only played together with another one.
+function sideOf(role: RoleConfig): number {
+  if (role.onlyCombined) return 0;
+  return role.singing ? 1 : -1;
+}
+
+// For someone who sings and plays: how far `role` adds to the side they
+// already did more often, given their singing minus instrument slots so far.
+// Negative when it catches up on the other side. Zero for everyone else.
+function sideLean(
+  participant: Participant,
+  role: RoleConfig,
+  config: LineupConfig,
+  balance: number
+): number {
+  if (!singsAndPlays(participant, config)) return 0;
+  return sideOf(role) * balance;
+}
+
 function candidateCost(
   participant: Participant,
+  role: RoleConfig,
+  config: LineupConfig,
   date: string,
   dateIndex: number,
   state: PlannerState
@@ -100,7 +153,20 @@ function candidateCost(
     monthlyCount(state, participant.name, date) >= participant.max_per_month
       ? 50
       : 0;
-  return count * 10 + maybePenalty + consecutivePenalty + wishPenalty;
+  // Someone who sings and plays gets both roughly alike instead of being
+  // used up on vocals while the instrument goes to others. The side they did
+  // less becomes cheaper by as much as the other one gets more expensive.
+  const sidePenalty =
+    SIDE_BALANCE_WEIGHT *
+    sideLean(
+      participant,
+      role,
+      config,
+      state.sideBalance.get(participant.name) ?? 0
+    );
+  return (
+    count * 10 + maybePenalty + consecutivePenalty + wishPenalty + sidePenalty
+  );
 }
 
 interface SlotCandidates {
@@ -158,18 +224,30 @@ function slotCandidates(
 
 function cheapestCandidate(
   candidates: Participant[],
+  role: RoleConfig,
+  config: LineupConfig,
   date: string,
   dateIndex: number,
   state: PlannerState
 ): Participant | null {
+  const cost = (participant: Participant) =>
+    candidateCost(participant, role, config, date, dateIndex, state);
+  // Among equally cheap candidates, whoever played longest ago (or not yet)
+  // goes first, and after that tieRank decides.
+  const lastPlayed = (participant: Participant) =>
+    state.lastAssignedDateIndex.get(participant.name) ?? -1;
   return candidates.reduce<Participant | null>((best, candidate) => {
     if (best === null) return candidate;
-    const bestCost = candidateCost(best, date, dateIndex, state);
-    const candidateCostValue = candidateCost(candidate, date, dateIndex, state);
-    if (candidateCostValue < bestCost) return candidate;
-    if (candidateCostValue === bestCost && candidate.name < best.name)
-      return candidate;
-    return best;
+    const bestCost = cost(best);
+    const candidateCostValue = cost(candidate);
+    if (candidateCostValue !== bestCost)
+      return candidateCostValue < bestCost ? candidate : best;
+    if (lastPlayed(candidate) !== lastPlayed(best))
+      return lastPlayed(candidate) < lastPlayed(best) ? candidate : best;
+    return tieRank(state.seed, candidate.name, date) <
+      tieRank(state.seed, best.name, date)
+      ? candidate
+      : best;
   }, null);
 }
 
@@ -177,14 +255,42 @@ function cheapestCandidate(
 // assignments so far gets it.
 function leastBusy(
   candidates: Participant[],
-  counts: Map<string, number>
+  counts: Map<string, number>,
+  date: string,
+  seed: string
 ): Participant | null {
   return candidates.reduce<Participant | null>((best, candidate) => {
     if (best === null) return candidate;
     const bestCount = counts.get(best.name) ?? 0;
     const candidateCount = counts.get(candidate.name) ?? 0;
-    return candidateCount < bestCount ? candidate : best;
+    if (candidateCount !== bestCount)
+      return candidateCount < bestCount ? candidate : best;
+    return tieRank(seed, candidate.name, date) <
+      tieRank(seed, best.name, date)
+      ? candidate
+      : best;
   }, null);
+}
+
+// A fixed but arbitrary rank per person (or change) and date. Ties between
+// otherwise equal choices go by it, so they are decided differently from
+// date to date instead of always going to the same people, as they would by
+// alphabet or list order. The seed is the doodle's id: every doodle draws
+// its own lots, and generating it again with the same answers gives the
+// same plan, also after the title was changed.
+function tieRank(seed: string, key: string, date: string): number {
+  let hash = 2166136261;
+  for (const char of `${seed}|${date}|${key}`) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 16777619);
+  }
+  // Mix the bits, so keys that differ only at the end spread out as well.
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  hash ^= hash >>> 16;
+  return hash >>> 0;
 }
 
 // Someone who answered «Vielleicht» on `date` and holds no other slot that
@@ -253,8 +359,20 @@ function fillSlot(
   dateIndex: number,
   state: PlannerState
 ): boolean {
-  const freePick = cheapestCandidate(candidates.free, date, dateIndex, state);
-  const doublerPick = leastBusy(candidates.doublers, state.assignmentCounts);
+  const freePick = cheapestCandidate(
+    candidates.free,
+    role,
+    config,
+    date,
+    dateIndex,
+    state
+  );
+  const doublerPick = leastBusy(
+    candidates.doublers,
+    state.assignmentCounts,
+    date,
+    state.seed
+  );
   const doubling = required
     ? freePick === null && doublerPick !== null
     : doublerPick !== null;
@@ -270,10 +388,25 @@ function fillSlot(
       name === replaced ? chosen.name : name
     );
     unrecordAssignment(replaced, date, state);
+    shiftSideBalance(replaced, role, -1, state);
   }
-  // A second slot on the same date is no additional assignment.
+  // A second slot on the same date is no additional assignment, but it is
+  // one more time on that side.
   if (!doubling) recordAssignment(chosen, date, dateIndex, state);
+  shiftSideBalance(chosen.name, role, 1, state);
   return true;
+}
+
+function shiftSideBalance(
+  name: string,
+  role: RoleConfig,
+  direction: 1 | -1,
+  state: PlannerState
+): void {
+  state.sideBalance.set(
+    name,
+    (state.sideBalance.get(name) ?? 0) + direction * sideOf(role)
+  );
 }
 
 // Order in which required slots are filled: a singing role with a single
@@ -375,6 +508,11 @@ interface PlanScore {
   mdMissing: number;
   // Assignments beyond someone's monthly wish.
   overbooked: number;
+  // Dates whose only possible MDs are beyond their monthly wish that month.
+  // No hint by itself, but bringing someone else who can be MD there is the
+  // first step to taking the overbooked one off again, which a single
+  // change cannot do without leaving the date without an MD.
+  mdOnlyOverbooked: number;
   // «Vielleicht» answers on a role that has more people than its minimum:
   // dropping them would still leave the minimum covered.
   needlessMaybes: number;
@@ -394,6 +532,7 @@ const HINT_KEYS = [
   "overbookedBeyondTolerance",
   "mdMissing",
   "overbooked",
+  "mdOnlyOverbooked",
   "needlessMaybes",
 ] as const;
 
@@ -431,6 +570,34 @@ function hasMdCandidate(
       (assignment.slots[role.id] ?? []).some(
         (name) => participantsByName.get(name)?.can_md
       )
+  );
+}
+
+// Whether everyone on the date who could be MD is beyond their monthly wish
+// that month. False for a date without any MD candidate.
+function mdOnlyThroughOverbooked(
+  config: LineupConfig,
+  assignment: DateAssignment,
+  date: string,
+  participantsByName: Map<string, Participant>,
+  monthlyCounts: Map<string, Map<string, number>>
+): boolean {
+  const candidates = config.roles
+    .filter((role) => role.canMd)
+    .flatMap((role) => assignment.slots[role.id] ?? [])
+    .map((name) => participantsByName.get(name))
+    .filter(
+      (participant): participant is Participant =>
+        participant?.can_md === true
+    );
+  return (
+    candidates.length > 0 &&
+    candidates.every(
+      (participant) =>
+        participant.max_per_month != null &&
+        (monthlyCounts.get(participant.name)?.get(monthOf(date)) ?? 0) >
+          participant.max_per_month
+    )
   );
 }
 
@@ -494,7 +661,8 @@ function scorePlan(
   });
   let overbooked = 0;
   let overbookedBeyondTolerance = 0;
-  monthlyCountsOf(plan, dates, config).forEach((months, name) => {
+  const monthlyCounts = monthlyCountsOf(plan, dates, config);
+  monthlyCounts.forEach((months, name) => {
     const max = participantsByName.get(name)?.max_per_month;
     if (max == null) return;
     months.forEach((count) => {
@@ -505,6 +673,17 @@ function scorePlan(
       );
     });
   });
+  const mdOnlyOverbooked = mdEnabled(config)
+    ? dates.filter((date) =>
+        mdOnlyThroughOverbooked(
+          config,
+          plan[date],
+          date,
+          participantsByName,
+          monthlyCounts
+        )
+      ).length
+    : 0;
   // The sum of squares grows with every extra assignment of someone who
   // already plays a lot: handing a slot from a person with `a` assignments
   // to one with `b` changes it by 2 * (b - a + 1), so the factor 5 matches
@@ -513,14 +692,47 @@ function scorePlan(
   totals.forEach((count) => {
     fairness += count * count;
   });
+  // Likewise for someone who sings and plays: a slot on the side they are
+  // `d` ahead instead of the other side changes d² by 4d, so half the
+  // weight matches the 2 * d * weight of the greedy cost.
+  let sides = 0;
+  sideBalancesOf(plan, dates, config, participantsByName).forEach(
+    (balance) => {
+      sides += balance * balance;
+    }
+  );
   return {
     missing,
     overbookedBeyondTolerance,
     mdMissing,
     overbooked,
+    mdOnlyOverbooked,
     needlessMaybes,
-    soft: fairness * 5 + maybes * 4 + backToBack * 3,
+    soft:
+      fairness * 5 +
+      maybes * 4 +
+      backToBack * 3 +
+      sides * (SIDE_BALANCE_WEIGHT / 2),
   };
+}
+
+// name -> singing slots minus instrument slots in the plan, for everyone
+// who sings and plays.
+function sideBalancesOf(
+  plan: Plan,
+  dates: string[],
+  config: LineupConfig,
+  participantsByName: Map<string, Participant>
+): Map<string, number> {
+  const balances = new Map<string, number>();
+  dates.forEach((date) => {
+    assignmentSlots(config, plan[date]).forEach(([role, name]) => {
+      const participant = participantsByName.get(name);
+      if (!participant || !singsAndPlays(participant, config)) return;
+      balances.set(name, (balances.get(name) ?? 0) + sideOf(role));
+    });
+  });
+  return balances;
 }
 
 // The same rules as the greedy passes: a required slot takes «Ja» or
@@ -608,7 +820,8 @@ function singleChanges(
 // there anyway. The polish tries small changes on the finished plan and
 // keeps one only when it removes a problem, in the order missing
 // instrument, wish exceeded by more than the MD tolerance, missing MD, wish
-// exceeded at all, a «Vielleicht» that is not needed. A change is either a
+// exceeded at all, an MD who is only there beyond their wish (see
+// mdOnlyOverbooked), a «Vielleicht» that is not needed. A change is either a
 // single slot edit or a move of someone with a monthly wish from one date to
 // another date in the same month, so their count stays the same while they
 // end up where they are needed most.
@@ -616,7 +829,8 @@ function polishPlan(
   plan: Plan,
   dates: string[],
   participants: Participant[],
-  config: LineupConfig
+  config: LineupConfig,
+  seed: string
 ): Plan {
   const participantsByName = new Map(
     participants.map((participant) => [participant.name, participant])
@@ -631,18 +845,27 @@ function polishPlan(
   // Every accepted change removes at least one problem, so this ends.
   for (;;) {
     const monthlyCounts = monthlyCountsOf(current, dates, config);
-    const mdMissingDates = new Set(
+    // Dates that need someone else who can be MD: nobody can be MD there, or
+    // only people who are beyond their monthly wish.
+    const mdNeededDates = new Set(
       dates.filter(
         (date) =>
           mdEnabled(config) &&
-          !hasMdCandidate(config, current[date], participantsByName)
+          (!hasMdCandidate(config, current[date], participantsByName) ||
+            mdOnlyThroughOverbooked(
+              config,
+              current[date],
+              date,
+              participantsByName,
+              monthlyCounts
+            ))
       )
     );
     // Only these edits can remove a problem by themselves: filling a slot
     // below the minimum, taking a slot from someone who is overbooked that
     // month or who said «Vielleicht» on a role above its minimum, or
-    // bringing someone who can be MD to a date without one. Scoring nothing
-    // else keeps large doodles fast.
+    // bringing someone who can be MD to a date that needs one. Scoring
+    // nothing else keeps large doodles fast.
     const canHelp = ({ date, role, remove, add }: SlotChange): boolean => {
       if (remove === undefined) {
         if ((current[date].slots[role.id] ?? []).length < role.min)
@@ -664,7 +887,7 @@ function polishPlan(
       return (
         add !== undefined &&
         role.canMd &&
-        mdMissingDates.has(date) &&
+        mdNeededDates.has(date) &&
         participantsByName.get(add)?.can_md === true
       );
     };
@@ -694,15 +917,152 @@ function polishPlan(
       });
     });
 
-    let best: { plan: Plan; score: PlanScore } | null = null;
+    let best: BestChange | null = null;
     for (const changes of moves) {
       const candidate = applyChanges(current, changes);
       if (!changesAllowed(candidate, changes, dates, config, participantsByName))
         continue;
       const score = scorePlan(candidate, dates, config, participantsByName);
       if (compareScores(score, currentScore, false) >= 0) continue;
-      if (best === null || compareScores(score, best.score, true) < 0)
-        best = { plan: candidate, score };
+      const option = { plan: candidate, score, changes };
+      if (isBetterChange(option, best, seed)) best = option;
+    }
+    if (best === null) return current;
+    current = best.plan;
+    currentScore = best.score;
+  }
+}
+
+interface BestChange {
+  plan: Plan;
+  score: PlanScore;
+  changes: SlotChange[];
+}
+
+// Of two changes that score the same, tieRank picks one, instead of the
+// first one found, which would favor the names early in the list.
+function isBetterChange(
+  option: BestChange,
+  best: BestChange | null,
+  seed: string
+): boolean {
+  if (best === null) return true;
+  const difference = compareScores(option.score, best.score, true);
+  if (difference !== 0) return difference < 0;
+  return changeRank(option.changes, seed) < changeRank(best.changes, seed);
+}
+
+function changeRank(changes: SlotChange[], seed: string): number {
+  return tieRank(
+    seed,
+    changes
+      .map(
+        ({ date, role, remove, add }) =>
+          `${date}:${role.id}:${remove ?? ""}>${add ?? ""}`
+      )
+      .join(" "),
+    ""
+  );
+}
+
+// The greedy passes fill the instruments of a date before the vocals and
+// give each slot to whoever played least so far. Someone who sings and
+// plays but rarely comes (e.g. a wish of once a month) is then always the
+// cheapest instrumentalist and never sings, however much the side balance
+// weighs. This pass moves such a person to their other side on a date: they
+// take the slot of someone there, who either takes over their instrument
+// or makes room for someone not scheduled that date. It keeps a change only
+// if no hint gets worse and the plan gets more even overall, which also
+// weighs the load of the two people who swap in and out.
+function balanceSides(
+  plan: Plan,
+  dates: string[],
+  participants: Participant[],
+  config: LineupConfig,
+  seed: string
+): Plan {
+  const participantsByName = new Map(
+    participants.map((participant) => [participant.name, participant])
+  );
+  const mixed = participants.filter((participant) =>
+    singsAndPlays(participant, config)
+  );
+  if (mixed.length === 0) return plan;
+  let current = plan;
+  let currentScore = scorePlan(current, dates, config, participantsByName);
+
+  // Every accepted change makes the score strictly better, so this ends.
+  for (;;) {
+    const balances = sideBalancesOf(current, dates, config, participantsByName);
+    let best: BestChange | null = null;
+    for (const date of dates) {
+      const assignment = current[date];
+      const scheduled = new Set(scheduledNames(config, assignment));
+      for (const person of mixed) {
+        if (!scheduled.has(person.name)) continue;
+        const balance = balances.get(person.name) ?? 0;
+        for (const from of config.roles) {
+          // Only a move away from the side they are at least 2 ahead on
+          // evens anything out.
+          if (sideOf(from) * balance < 2) continue;
+          if (!(assignment.slots[from.id] ?? []).includes(person.name))
+            continue;
+          const takers = participants.filter(
+            (participant) =>
+              participant.roles.includes(from.id) &&
+              !scheduled.has(participant.name) &&
+              (participant.availability[date] === "yes" ||
+                participant.availability[date] === "maybe")
+          );
+          for (const to of config.roles) {
+            if (
+              sideOf(to) !== -sideOf(from) ||
+              !person.roles.includes(to.id) ||
+              (assignment.slots[to.id] ?? []).includes(person.name)
+            )
+              continue;
+            for (const leaving of assignment.slots[to.id] ?? []) {
+              const swapsBack = participantsByName
+                .get(leaving)
+                ?.roles.includes(from.id);
+              const replacements = [
+                ...(swapsBack ? [leaving] : []),
+                ...takers.map((participant) => participant.name),
+              ];
+              for (const replacement of replacements) {
+                const changes: SlotChange[] = [
+                  { date, role: from, remove: person.name, add: replacement },
+                  { date, role: to, remove: leaving, add: person.name },
+                ];
+                const candidate = applyChanges(current, changes);
+                if (
+                  !changesAllowed(
+                    candidate,
+                    changes,
+                    dates,
+                    config,
+                    participantsByName
+                  )
+                )
+                  continue;
+                const score = scorePlan(
+                  candidate,
+                  dates,
+                  config,
+                  participantsByName
+                );
+                if (
+                  compareScores(score, currentScore, false) > 0 ||
+                  compareScores(score, currentScore, true) >= 0
+                )
+                  continue;
+                const option = { plan: candidate, score, changes };
+                if (isBetterChange(option, best, seed)) best = option;
+              }
+            }
+          }
+        }
+      }
     }
     if (best === null) return current;
     current = best.plan;
@@ -723,10 +1083,13 @@ export function planForDates(
   );
 }
 
+// `seed` decides ties between otherwise equal choices (see tieRank): the
+// doodle's id, so the same doodle always gets the same plan.
 export function generatePlan(
   dates: string[],
   participants: Participant[],
-  config: LineupConfig
+  config: LineupConfig,
+  seed: string
 ): PlannerResult {
   const sortedDates = [...dates].sort();
   const state: PlannerState = {
@@ -734,6 +1097,8 @@ export function generatePlan(
     lastAssignedDateIndex: new Map(),
     mdCounts: new Map(),
     monthlyAssignmentCounts: new Map(),
+    sideBalance: new Map(),
+    seed,
   };
   const plan: Plan = Object.fromEntries(
     sortedDates.map((date) => [date, emptyDateAssignment(config)])
@@ -835,12 +1200,20 @@ export function generatePlan(
   });
 
   // Pass 4: fix what the greedy passes could not see coming, see polishPlan.
-  const polished = polishPlan(plan, sortedDates, participants, config);
+  // Pass 5: share the slots of people who sing and play between both sides,
+  // see balanceSides.
+  const finished = balanceSides(
+    polishPlan(plan, sortedDates, participants, config, seed),
+    sortedDates,
+    participants,
+    config,
+    seed
+  );
 
-  // Pass 5: pick a musical director per date from the people on an
+  // Pass 6: pick a musical director per date from the people on an
   // MD-eligible slot that date.
   sortedDates.forEach((date) => {
-    const assignment = polished[date];
+    const assignment = finished[date];
     const mdCandidates = [
       ...new Set(
         config.roles
@@ -853,7 +1226,7 @@ export function generatePlan(
         (participant): participant is Participant =>
           participant !== undefined && participant.can_md
       );
-    const chosen = leastBusy(mdCandidates, state.mdCounts);
+    const chosen = leastBusy(mdCandidates, state.mdCounts, date, state.seed);
     if (chosen) {
       assignment.md = chosen.name;
       state.mdCounts.set(chosen.name, (state.mdCounts.get(chosen.name) ?? 0) + 1);
@@ -861,7 +1234,7 @@ export function generatePlan(
   });
 
   return {
-    plan: polished,
-    warnings: collectPlanWarnings(sortedDates, participants, polished, config),
+    plan: finished,
+    warnings: collectPlanWarnings(sortedDates, participants, finished, config),
   };
 }
